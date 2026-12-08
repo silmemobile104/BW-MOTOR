@@ -252,19 +252,13 @@ export async function renderEmployees(container, { user, navigate }) {
                   <i data-lucide="wand-2" class="w-3.5 h-3.5"></i> สุ่มรหัสผ่านให้อัตโนมัติ
                 </button>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="form-label">รหัสผ่าน (อย่างน้อย 6 ตัว) *</label>
-                  <div class="relative">
-                    <input id="emp-pw" type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="อย่างน้อย 6 ตัวอักษร" class="input-field pr-9 font-mono" />
-                    <button type="button" data-toggle-pw="emp-pw" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
-                      <i data-lucide="eye" class="w-4 h-4"></i>
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label class="form-label">ยืนยันรหัสผ่าน *</label>
-                  <input id="emp-pw-confirm" type="password" name="confirmPassword" required minlength="6" autocomplete="new-password" placeholder="พิมพ์รหัสผ่านอีกครั้ง" class="input-field font-mono" />
+              <div>
+                <label class="form-label">รหัสผ่าน (อย่างน้อย 6 ตัว) *</label>
+                <div class="relative">
+                  <input id="emp-pw" type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="อย่างน้อย 6 ตัวอักษร" class="input-field pr-9 font-mono" />
+                  <button type="button" data-toggle-pw="emp-pw" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
                 </div>
               </div>
             </div>
@@ -310,22 +304,16 @@ export async function renderEmployees(container, { user, navigate }) {
         ov.querySelector('#btn-gen-pw')?.addEventListener('click', () => {
           const pw = generateReadablePassword(8);
           const pwEl = ov.querySelector('#emp-pw');
-          const cfEl = ov.querySelector('#emp-pw-confirm');
           pwEl.type = 'text';
-          cfEl.type = 'text';
           pwEl.value = pw;
-          cfEl.value = pw;
           toast('สุ่มรหัสผ่านเรียบร้อยแล้ว', 'info');
         });
 
         ov.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
           btn.onclick = () => {
             const input = ov.querySelector(`#${btn.dataset.togglePw}`);
-            const confirmInput = ov.querySelector('#emp-pw-confirm');
             if (!input) return;
-            const nextType = input.type === 'password' ? 'text' : 'password';
-            input.type = nextType;
-            if (confirmInput) confirmInput.type = nextType;
+            input.type = input.type === 'password' ? 'text' : 'password';
           };
         });
 
@@ -339,13 +327,8 @@ export async function renderEmployees(container, { user, navigate }) {
 
           if (!isEdit) {
             const password = String(fd.get('password') || '');
-            const confirmPassword = String(fd.get('confirmPassword') || '');
             if (password.length < 6) {
               toast('กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร', 'error');
-              return;
-            }
-            if (password !== confirmPassword) {
-              toast('รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน', 'error');
               return;
             }
             payload.username = String(fd.get('username') || '').trim().toLowerCase();
@@ -402,10 +385,6 @@ export async function renderEmployees(container, { user, navigate }) {
               </button>
             </div>
           </div>
-          <div>
-            <label class="form-label">ยืนยันรหัสผ่านใหม่ *</label>
-            <input id="reset-pw-2" type="password" name="confirmPassword" required minlength="6" autocomplete="new-password" class="input-field font-mono" />
-          </div>
         </form>
       `,
       footerHtml: `
@@ -416,32 +395,22 @@ export async function renderEmployees(container, { user, navigate }) {
       `,
       onMount(ov, close) {
         const pw1 = ov.querySelector('#reset-pw-1');
-        const pw2 = ov.querySelector('#reset-pw-2');
 
         ov.querySelector('#btn-gen-reset-pw')?.addEventListener('click', () => {
           const pw = generateReadablePassword(8);
           pw1.type = 'text';
-          pw2.type = 'text';
           pw1.value = pw;
-          pw2.value = pw;
         });
 
         ov.querySelector('#btn-toggle-reset-pw')?.addEventListener('click', () => {
-          const next = pw1.type === 'password' ? 'text' : 'password';
-          pw1.type = next;
-          pw2.type = next;
+          pw1.type = pw1.type === 'password' ? 'text' : 'password';
         });
 
         ov.querySelector('#reset-pw-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           const newPassword = pw1.value;
-          const confirmPassword = pw2.value;
           if (newPassword.length < 6) {
             toast('รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร', 'error');
-            return;
-          }
-          if (newPassword !== confirmPassword) {
-            toast('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน', 'error');
             return;
           }
           try {
