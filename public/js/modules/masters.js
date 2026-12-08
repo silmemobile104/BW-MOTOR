@@ -178,40 +178,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
     });
   }
 
-  function openAddUserModal() {
-    openModal({
-      title: 'เพิ่มบัญชีพนักงานใหม่',
-      size: 'sm',
-      bodyHtml: `
-        <form id="u-form" class="space-y-3 text-sm">
-          <div><label class="form-label">Username *</label><input name="username" required class="input-field" /></div>
-          <div><label class="form-label">ชื่อ-นามสกุล *</label><input name="fullName" required class="input-field" /></div>
-          <div>
-            <label class="form-label">ฝ่าย / สิทธิ์การใช้งาน *</label>
-            <select name="role" class="input-field">
-              ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}">${v} (${k})</option>`).join('')}
-            </select>
-          </div>
-          <div><label class="form-label">รหัสผ่านเริ่มต้น (อย่างน้อย 6 ตัว) *</label><input type="password" name="password" required minlength="6" value="123456" class="input-field" /></div>
-        </form>
-      `,
-      footerHtml: `<button type="button" data-close-modal class="btn-secondary">ยกเลิก</button><button type="submit" form="u-form" class="btn-primary">สร้างบัญชี</button>`,
-      onMount(ov, close) {
-        ov.querySelector('#u-form').addEventListener('submit', async (e) => {
-          e.preventDefault();
-          try {
-            const r = await api.post('/api/users', Object.fromEntries(new FormData(e.target)));
-            toast(r.message);
-            close();
-            load();
-          } catch (err) {
-            toast(err.message, 'error');
-          }
-        });
-      },
-    });
-  }
-
   function renderTabShell() {
     let tabContentShell = '<div id="masters-data-box"></div>';
 
@@ -274,7 +240,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
           <button type="button" data-mtab="finances" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'finances' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ไฟแนนซ์ภายนอก</button>
           <button type="button" data-mtab="customers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'customers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ลูกค้า</button>
           ${canViewSuppliers ? `<button type="button" data-mtab="suppliers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'suppliers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">คู่ค้า / ดีลเลอร์</button>` : ''}
-          ${isMgmt ? `<button type="button" data-mtab="users" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'users' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">พนักงาน 6 ฝ่าย</button>` : ''}
           <button type="button" data-mtab="settings" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'settings' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ตั้งค่าร้าน &amp; Drive</button>
         </div>
         ${tabContentShell}
@@ -472,51 +437,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
       `;
       dataBox.querySelectorAll('[data-edit-sup]').forEach((b) => {
         b.onclick = () => openSupplierModal(currentRows.find((x) => x._id === b.dataset.editSup));
-      });
-    } else if (tab === 'users' && isMgmt) {
-      const res = await api.get('/api/users');
-      if (seq !== reqSeq || tab !== 'users') return;
-      const rows = res.data || [];
-      dataBox.innerHTML = `
-        <div class="card overflow-hidden">
-          <div class="px-5 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <h3 class="font-display text-sm font-semibold">จัดการบัญชีพนักงานและสิทธิ์ 6 ฝ่าย (RBAC)</h3>
-            <button id="btn-add-user" class="btn-primary btn-sm">+ เพิ่มพนักงาน</button>
-          </div>
-          <table class="data-table">
-            <thead><tr><th>Username</th><th>ชื่อ-นามสกุล</th><th>สิทธิ์ฝ่าย (Role)</th><th>สถานะ</th><th class="text-right">จัดการ</th></tr></thead>
-            <tbody>
-              ${rows
-                .map(
-                  (u) => `
-                <tr>
-                  <td class="font-semibold tabular-nums">${escapeHtml(u.username)}</td>
-                  <td>${escapeHtml(u.fullName)}</td>
-                  <td><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#1D4ED8] border border-blue-200">${escapeHtml(ROLE_LABELS[u.role] || u.role)}</span></td>
-                  <td>${u.isActive ? statusBadge('APPROVED', 'ใช้งานอยู่') : statusBadge('REJECTED', 'ระงับใช้งาน')}</td>
-                  <td class="text-right">
-                    <button type="button" data-toggle-user="${u._id}" data-active="${u.isActive}" class="btn-secondary btn-sm">${u.isActive ? 'ระงับบัญชี' : 'เปิดใช้งาน'}</button>
-                  </td>
-                </tr>
-              `
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-      dataBox.querySelector('#btn-add-user')?.addEventListener('click', openAddUserModal);
-      dataBox.querySelectorAll('[data-toggle-user]').forEach((b) => {
-        b.onclick = async () => {
-          const active = b.dataset.active === 'true';
-          try {
-            const r = await api.put(`/api/users/${b.dataset.toggleUser}`, { isActive: !active });
-            toast(r.message);
-            load();
-          } catch (err) {
-            toast(err.message, 'error');
-          }
-        };
       });
     } else if (tab === 'settings') {
       const res = await api.get('/api/settings');

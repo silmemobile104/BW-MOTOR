@@ -73,7 +73,13 @@ const MENU_DEFINITIONS = [
     id: 'masters',
     section: 'บัญชีและการตั้งค่าระบบ',
     label: 'ข้อมูลหลัก & ตั้งค่า',
-    description: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า, พนักงาน 6 ฝ่าย และสถานะ Google Drive',
+    description: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
+  },
+  {
+    id: 'employees',
+    section: 'บัญชีและการตั้งค่าระบบ',
+    label: 'จัดการพนักงาน',
+    description: 'สร้างบัญชีพนักงาน กำหนดฝ่าย รีเซ็ตรหัสผ่าน และเปิด-ระงับการเข้าใช้งานระบบ',
   },
   {
     id: 'permissions',
@@ -94,7 +100,7 @@ const ALL_MENU_IDS = MENU_DEFINITIONS.map((m) => m.id);
 const VALID_MENU_SET = new Set(ALL_MENU_IDS);
 
 // Safety locks: prevent Management from locking themselves out or escalating non-management to edit RBAC
-const LOCKED_MANAGEMENT_MENUS = ['dashboard', 'masters', 'permissions'];
+const LOCKED_MANAGEMENT_MENUS = ['dashboard', 'masters', 'employees', 'permissions'];
 const MANAGEMENT_ONLY_MENUS = ['permissions'];
 
 const DEFAULT_ROLE_MENUS = {

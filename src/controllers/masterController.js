@@ -10,11 +10,51 @@ const { getDriveStatus } = require('../services/driveService');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
 
-// --- USERS (MANAGEMENT ONLY) ---
+// --- USERS / EMPLOYEES (RBAC: employees menu + privilege-escalation guards) ---
+const USERNAME_RX = /^[a-z0-9._-]{3,40}$/;
+
+function sanitizeUserRecord(u) {
+  const obj = typeof u.toObject === 'function' ? u.toObject() : { ...u };
+  delete obj.passwordHash;
+  return obj;
+}
+
 async function listUsers(req, res, next) {
   try {
-    const users = await User.find().select('-passwordHash').sort({ createdAt: 1 }).lean();
-    res.json({ success: true, data: users });
+    const { search, role, status } = req.query;
+    const filter = {};
+    if (role) filter.role = role;
+    if (status === 'ACTIVE') filter.isActive = true;
+    else if (status === 'INACTIVE') filter.isActive = false;
+
+    if (search && String(search).trim()) {
+      const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { username: rx },
+        { fullName: rx },
+        { nickname: rx },
+        { employeeCode: rx },
+        { phone: rx },
+        { position: rx },
+      ];
+    }
+
+    const [users, allUsers] = await Promise.all([
+      User.find(filter).select('-passwordHash').sort({ isActive: -1, role: 1, createdAt: 1 }).lean(),
+      User.find().select('role isActive').lean(),
+    ]);
+
+    const summary = {
+      total: allUsers.length,
+      active: allUsers.filter((u) => u.isActive).length,
+      inactive: allUsers.filter((u) => !u.isActive).length,
+      byRole: allUsers.reduce((acc, u) => {
+        acc[u.role] = (acc[u.role] || 0) + 1;
+        return acc;
+      }, {}),
+    };
+
+    res.json({ success: true, data: users, total: users.length, summary });
   } catch (err) {
     next(err);
   }
@@ -22,22 +62,89 @@ async function listUsers(req, res, next) {
 
 async function createUser(req, res, next) {
   try {
-    const { username, password, fullName, role, isActive = true } = req.body;
+    const {
+      employeeCode = '',
+      username = '',
+      password = '',
+      fullName = '',
+      nickname = '',
+      phone = '',
+      position = '',
+      role,
+      isActive = true,
+      note = '',
+    } = req.body;
+
+    const cleanUsername = String(username).trim().toLowerCase();
+    const cleanFullName = String(fullName).trim();
+    const cleanEmpCode = String(employeeCode || '').trim().toUpperCase();
+
+    if (!USERNAME_RX.test(cleanUsername)) {
+      throw createError(
+        400,
+        'ชื่อผู้ใช้ (Username) ต้องยาว 3–40 ตัวอักษร ใช้ได้เฉพาะ a-z, 0-9 และ . _ - เท่านั้น (ห้ามเว้นวรรค)'
+      );
+    }
+    if (!cleanFullName) {
+      throw createError(400, 'กรุณาระบุชื่อ-นามสกุลพนักงาน');
+    }
     if (!password || String(password).length < 6) {
       throw createError(400, 'กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร');
     }
+    if (req.user.role !== 'MANAGEMENT' && role === 'MANAGEMENT') {
+      throw createError(403, 'เฉพาะฝ่ายบริหารเท่านั้นที่สามารถสร้างบัญชีระดับฝ่ายบริหารได้');
+    }
+
+    const duplicate = await User.findOne({ username: cleanUsername }).select('_id').lean();
+    if (duplicate) {
+      throw createError(409, `ชื่อผู้ใช้ "${cleanUsername}" มีอยู่ในระบบแล้ว กรุณาใช้ชื่ออื่น`);
+    }
+
+    if (cleanEmpCode) {
+      const dupCode = await User.findOne({ employeeCode: cleanEmpCode }).select('_id').lean();
+      if (dupCode) {
+        throw createError(409, `รหัสพนักงาน "${cleanEmpCode}" ซ้ำกับพนักงานคนอื่นในระบบ`);
+      }
+    }
+
     const passwordHash = await bcrypt.hash(String(password), 10);
-    const user = await User.create({ username, passwordHash, fullName, role, isActive });
+    const user = await User.create({
+      employeeCode: cleanEmpCode,
+      username: cleanUsername,
+      passwordHash,
+      fullName: cleanFullName,
+      nickname: String(nickname || '').trim(),
+      phone: String(phone || '').trim(),
+      position: String(position || '').trim(),
+      role,
+      isActive: Boolean(isActive),
+      note: String(note || '').trim(),
+    });
+
     await logAudit({
       user: req.user,
       action: 'CREATE_USER',
       entity: 'User',
       entityId: user._id,
-      after: { username: user.username, fullName: user.fullName, role: user.role },
+      docNo: user.employeeCode || user.username,
+      note: `สร้างบัญชีพนักงานใหม่: ${user.fullName} (@${user.username})`,
+      after: {
+        employeeCode: user.employeeCode,
+        username: user.username,
+        fullName: user.fullName,
+        nickname: user.nickname,
+        phone: user.phone,
+        position: user.position,
+        role: user.role,
+        isActive: user.isActive,
+      },
     });
-    const out = user.toObject();
-    delete out.passwordHash;
-    res.status(201).json({ success: true, message: 'เพิ่มบัญชีพนักงานสำเร็จ', data: out });
+
+    res.status(201).json({
+      success: true,
+      message: `สร้างบัญชีพนักงาน "${user.fullName}" (@${user.username}) สำเร็จ`,
+      data: sanitizeUserRecord(user),
+    });
   } catch (err) {
     next(err);
   }
@@ -45,31 +152,137 @@ async function createUser(req, res, next) {
 
 async function updateUser(req, res, next) {
   try {
-    const { fullName, role, isActive, newPassword } = req.body;
+    const {
+      employeeCode,
+      fullName,
+      nickname,
+      phone,
+      position,
+      role,
+      isActive,
+      note,
+      newPassword,
+    } = req.body;
+
     const user = await User.findById(req.params.id);
     if (!user) throw createError(404, 'ไม่พบบัญชีพนักงาน');
 
-    const before = { fullName: user.fullName, role: user.role, isActive: user.isActive };
-    if (fullName !== undefined) user.fullName = fullName;
+    const isSelf = String(user._id) === String(req.user._id);
+
+    // Privilege escalation & self-lockout guards
+    if (req.user.role !== 'MANAGEMENT' && (user.role === 'MANAGEMENT' || role === 'MANAGEMENT')) {
+      throw createError(403, 'เฉพาะฝ่ายบริหารเท่านั้นที่สามารถแก้ไขหรือกำหนดสิทธิ์บัญชีฝ่ายบริหารได้');
+    }
+    if (isSelf && isActive === false) {
+      throw createError(400, 'ไม่สามารถระงับบัญชีของตนเองที่กำลังใช้งานอยู่ได้');
+    }
+    if (isSelf && role !== undefined && role !== user.role) {
+      throw createError(400, 'ไม่สามารถเปลี่ยนสิทธิ์ฝ่ายของตนเองได้ เพื่อป้องกันการล็อกตัวเองออกจากระบบ');
+    }
+
+    const willDemoteOrDeactivateMgmt =
+      user.role === 'MANAGEMENT' &&
+      user.isActive &&
+      ((isActive !== undefined && Boolean(isActive) === false) ||
+        (role !== undefined && role !== 'MANAGEMENT'));
+
+    if (willDemoteOrDeactivateMgmt) {
+      const otherActiveMgmt = await User.countDocuments({
+        _id: { $ne: user._id },
+        role: 'MANAGEMENT',
+        isActive: true,
+      });
+      if (otherActiveMgmt === 0) {
+        throw createError(
+          400,
+          'ไม่สามารถระงับหรือเปลี่ยนฝ่ายบัญชีฝ่ายบริหารคนสุดท้ายที่ยังใช้งานอยู่ได้'
+        );
+      }
+    }
+
+    if (newPassword !== undefined && String(newPassword).length > 0 && String(newPassword).length < 6) {
+      throw createError(400, 'รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+    }
+
+    if (employeeCode !== undefined) {
+      const cleanEmpCode = String(employeeCode || '').trim().toUpperCase();
+      if (cleanEmpCode && cleanEmpCode !== user.employeeCode) {
+        const dupCode = await User.findOne({
+          _id: { $ne: user._id },
+          employeeCode: cleanEmpCode,
+        })
+          .select('_id')
+          .lean();
+        if (dupCode) {
+          throw createError(409, `รหัสพนักงาน "${cleanEmpCode}" ซ้ำกับพนักงานคนอื่นในระบบ`);
+        }
+      }
+      user.employeeCode = cleanEmpCode;
+    }
+
+    const before = {
+      employeeCode: user.employeeCode,
+      fullName: user.fullName,
+      nickname: user.nickname,
+      phone: user.phone,
+      position: user.position,
+      role: user.role,
+      isActive: user.isActive,
+      note: user.note,
+    };
+
+    if (fullName !== undefined) {
+      const cleanName = String(fullName).trim();
+      if (!cleanName) throw createError(400, 'กรุณาระบุชื่อ-นามสกุลพนักงาน');
+      user.fullName = cleanName;
+    }
+    if (nickname !== undefined) user.nickname = String(nickname || '').trim();
+    if (phone !== undefined) user.phone = String(phone || '').trim();
+    if (position !== undefined) user.position = String(position || '').trim();
     if (role !== undefined) user.role = role;
     if (isActive !== undefined) user.isActive = Boolean(isActive);
-    if (newPassword && String(newPassword).length >= 6) {
+    if (note !== undefined) user.note = String(note || '').trim();
+
+    let passwordReset = false;
+    if (newPassword !== undefined && String(newPassword).length >= 6) {
       user.passwordHash = await bcrypt.hash(String(newPassword), 10);
+      passwordReset = true;
     }
 
     await user.save();
+
     await logAudit({
       user: req.user,
-      action: 'UPDATE_USER',
+      action: passwordReset && fullName === undefined && role === undefined && isActive === undefined
+        ? 'RESET_USER_PASSWORD'
+        : 'UPDATE_USER',
       entity: 'User',
       entityId: user._id,
+      docNo: user.employeeCode || user.username,
+      note: passwordReset
+        ? `รีเซ็ตรหัสผ่านบัญชีพนักงาน: ${user.fullName} (@${user.username})`
+        : `แก้ไขข้อมูลพนักงาน: ${user.fullName} (@${user.username})`,
       before,
-      after: { fullName: user.fullName, role: user.role, isActive: user.isActive },
+      after: {
+        employeeCode: user.employeeCode,
+        fullName: user.fullName,
+        nickname: user.nickname,
+        phone: user.phone,
+        position: user.position,
+        role: user.role,
+        isActive: user.isActive,
+        note: user.note,
+        ...(passwordReset ? { passwordReset: true } : {}),
+      },
     });
 
-    const out = user.toObject();
-    delete out.passwordHash;
-    res.json({ success: true, message: 'อัปเดตข้อมูลพนักงานสำเร็จ', data: out });
+    res.json({
+      success: true,
+      message: passwordReset
+        ? `รีเซ็ตรหัสผ่านของ "${user.fullName}" สำเร็จ`
+        : `อัปเดตข้อมูลพนักงาน "${user.fullName}" สำเร็จ`,
+      data: sanitizeUserRecord(user),
+    });
   } catch (err) {
     next(err);
   }

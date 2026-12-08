@@ -14,6 +14,7 @@ import { renderDeliveries } from './modules/deliveries.js';
 import { renderServiceJobs } from './modules/serviceJobs.js';
 import { renderAccounting } from './modules/accounting.js';
 import { renderMasters } from './modules/masters.js';
+import { renderEmployees } from './modules/employees.js';
 import { renderPermissions } from './modules/permissions.js';
 import { renderAuditLogs } from './modules/auditLogs.js';
 
@@ -129,10 +130,18 @@ const MENU_CONFIG = [
       {
         id: 'masters',
         label: 'ข้อมูลหลัก & ตั้งค่า',
-        subtitle: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า, พนักงาน 6 ฝ่าย และสถานะ Google Drive',
+        subtitle: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
         icon: 'database',
         roles: ['MANAGEMENT', 'PURCHASING', 'SALES', 'ACCOUNTING'],
         render: renderMasters,
+      },
+      {
+        id: 'employees',
+        label: 'จัดการพนักงาน',
+        subtitle: 'สร้างบัญชีพนักงาน กำหนดตำแหน่ง/ฝ่าย รีเซ็ตรหัสผ่าน และเปิด-ระงับการใช้งานระบบ',
+        icon: 'users',
+        roles: ['MANAGEMENT'],
+        render: renderEmployees,
       },
       {
         id: 'permissions',

@@ -20,6 +20,7 @@ export async function renderAuditLogs(container) {
           <option value="ServiceJob">ศูนย์บริการ</option>
           <option value="AccountingDoc">บัญชี/ภาษี/VOID</option>
           <option value="StockMovement">ปรับสต็อก</option>
+          <option value="User">จัดการพนักงาน (บัญชีผู้ใช้)</option>
           <option value="RolePermission">จัดการสิทธิ์เมนู</option>
         </select>
       </div>

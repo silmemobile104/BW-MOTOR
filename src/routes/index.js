@@ -77,9 +77,9 @@ router.post('/permissions/reset', authorizeRoles(ROLES.MANAGEMENT), permCtrl.res
 router.get('/settings', authorizeRoles(...ALL_ROLES), masterCtrl.getSettings);
 router.put('/settings', authorizeRoles(ROLES.MANAGEMENT), masterCtrl.updateSettings);
 
-router.get('/users', authorizeRoles(ROLES.MANAGEMENT), masterCtrl.listUsers);
-router.post('/users', authorizeRoles(ROLES.MANAGEMENT), masterCtrl.createUser);
-router.put('/users/:id', authorizeRoles(ROLES.MANAGEMENT), masterCtrl.updateUser);
+router.get('/users', authorizeMenus('employees'), masterCtrl.listUsers);
+router.post('/users', authorizeMenus('employees'), masterCtrl.createUser);
+router.put('/users/:id', authorizeMenus('employees'), masterCtrl.updateUser);
 
 router.get('/bike-models', authorizeRoles(...ALL_ROLES), masterCtrl.listBikeModels);
 router.post('/bike-models', authorizeMenus('masters', 'purchasing'), masterCtrl.createBikeModel);

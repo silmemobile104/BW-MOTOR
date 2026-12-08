@@ -35,6 +35,8 @@ async function login(req, res, next) {
       throw createError(401, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
     }
 
+    await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+
     const token = signToken(user);
     res.cookie(COOKIE_NAME, token, getCookieOptions());
 
