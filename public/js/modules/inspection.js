@@ -1,0 +1,671 @@
+import { api } from '../api.js';
+import {
+  escapeHtml,
+  fmtMoney,
+  fmtInt,
+  fmtDate,
+  statusBadge,
+  DOC_TYPE_LABELS,
+  openPrintWindow,
+} from '../utils/format.js';
+import { toast, openModal, renderPhotoGallery, refreshIcons } from '../utils/ui.js';
+
+export async function renderInspection(container, { user, canSeeCosts }) {
+  let activeTab = 'preps'; // 'preps' (Doc 2) | 'appraisals' (Doc 1 Used Inspection)
+  let qcFilter = '';
+  let prepTypeFilter = '';
+
+  const canDoQC = ['MANAGEMENT', 'INSPECTION'].includes(user.role);
+  const canEditPrep = ['MANAGEMENT', 'INSPECTION', 'INVENTORY'].includes(user.role);
+  const canIssuePart = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
+  const canSetLabor = ['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(user.role);
+
+  let products = (await api.get('/api/products', { limit: 500 })).data || [];
+  async function refreshProducts() {
+    products = (await api.get('/api/products', { limit: 500 })).data || [];
+  }
+
+  async function load() {
+    const [prepsRes, aprRes] = await Promise.all([
+      api.get('/api/preps', { qcStatus: qcFilter, prepType: prepTypeFilter }),
+      api.get('/api/purchases', { docType: 'USED_APPRAISAL' }),
+    ]);
+
+    const preps = prepsRes.data || [];
+    const appraisals = aprRes.data || [];
+    const pendingInspectCount = appraisals.filter((a) => !a.inspectionCompleted).length;
+
+    container.innerHTML = `
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="inline-flex rounded-xl bg-white border border-slate-200 p-1">
+            <button type="button" data-tab="preps" class="px-4 py-2 rounded-lg text-sm font-semibold transition ${
+              activeTab === 'preps' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }">
+              ใบตรวจรับและเตรียมรถ (ใบที่ 2 / QC)
+            </button>
+            <button type="button" data-tab="appraisals" class="px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 ${
+              activeTab === 'appraisals' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }">
+              ตรวจสภาพรถมือ 2 (ใบที่ 1)
+              ${pendingInspectCount > 0 ? `<span class="px-1.5 py-0.5 text-xs rounded-full bg-amber-500 text-white">${pendingInspectCount}</span>` : ''}
+            </button>
+          </div>
+          ${
+            activeTab === 'preps'
+              ? `<div class="flex items-center gap-2">
+                  <select id="prep-type-sel" class="input-field w-48">
+                    <option value="">ทุกประเภทงาน</option>
+                    <option value="NEW_PDI" ${prepTypeFilter === 'NEW_PDI' ? 'selected' : ''}>PDI รถใหม่</option>
+                    <option value="USED_RECON" ${prepTypeFilter === 'USED_RECON' ? 'selected' : ''}>เก็บงานรถมือ 2</option>
+                    <option value="ACCESSORY_INSTALL" ${prepTypeFilter === 'ACCESSORY_INSTALL' ? 'selected' : ''}>ติดตั้งชุดแต่งพ่วง</option>
+                  </select>
+                  <select id="prep-qc-sel" class="input-field w-40">
+                    <option value="">ทุกสถานะ QC</option>
+                    <option value="IN_PROGRESS" ${qcFilter === 'IN_PROGRESS' ? 'selected' : ''}>กำลังดำเนินการ</option>
+                    <option value="QC_PASSED" ${qcFilter === 'QC_PASSED' ? 'selected' : ''}>QC ผ่าน</option>
+                    <option value="QC_FAILED" ${qcFilter === 'QC_FAILED' ? 'selected' : ''}>QC ไม่ผ่าน</option>
+                  </select>
+                  ${canEditPrep ? `<button type="button" id="btn-new-prep" class="btn-primary btn-sm"><i data-lucide="plus" class="w-4 h-4"></i> เปิดใบเตรียมรถ</button>` : ''}
+                 </div>`
+              : ''
+          }
+        </div>
+
+        ${
+          activeTab === 'preps'
+            ? `
+        <div class="card overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>เลขที่ใบที่ 2</th>
+                  <th>ประเภทงาน</th>
+                  <th>รถ (VIN / รุ่น / สี)</th>
+                  <th class="text-right">อะไหล่เบิก</th>
+                  <th>สถานะ QC</th>
+                  <th>ผู้ตรวจ QC</th>
+                  <th class="text-right">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  preps.length
+                    ? preps
+                        .map(
+                          (p) => `
+                  <tr>
+                    <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(p.docNo)}</td>
+                    <td class="text-xs font-medium">${escapeHtml(DOC_TYPE_LABELS[p.prepType] || p.prepType)}</td>
+                    <td>
+                      <div class="font-semibold">${escapeHtml(p.vehicleId?.brand)} ${escapeHtml(p.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(p.vehicleId?.color)})</div>
+                      <div class="text-xs text-slate-500 tabular-nums">VIN: ${escapeHtml(p.vehicleId?.vin || '-')} • สถานะรถ: ${statusBadge(p.vehicleId?.status)}</div>
+                    </td>
+                    <td class="text-right tabular-nums">${(p.issuedParts || []).length} รายการ</td>
+                    <td>${statusBadge(p.qcStatus)}</td>
+                    <td class="text-xs text-slate-600">${escapeHtml(p.inspectedBy?.fullName || '-')}</td>
+                    <td class="text-right whitespace-nowrap space-x-1">
+                      <button type="button" data-open-prep="${p._id}" class="btn-primary btn-sm">จัดการ / ตรวจ QC</button>
+                      <button type="button" data-print-prep="${p._id}" class="btn-secondary btn-sm" title="พิมพ์ใบที่ 2 (A4)"><i data-lucide="printer" class="w-3.5 h-3.5"></i></button>
+                    </td>
+                  </tr>
+                `
+                        )
+                        .join('')
+                    : `<tr><td colspan="7" class="text-center py-10 text-slate-400">ไม่พบใบตรวจรับและเตรียมรถ</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+        `
+            : `
+        <div class="card overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>เลขที่ใบที่ 1</th>
+                  <th>รถมือ 2 / ทะเบียน</th>
+                  <th>สถานะตรวจสภาพ</th>
+                  <th class="text-right">งบซ่อมที่ประเมิน</th>
+                  <th>ผู้ตรวจสภาพ</th>
+                  <th>อนุมัติซื้อ</th>
+                  <th class="text-right">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  appraisals.length
+                    ? appraisals
+                        .map(
+                          (a) => `
+                  <tr>
+                    <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(a.docNo)}</td>
+                    <td>
+                      <div class="font-semibold">${escapeHtml(a.vehicleInfo?.brand)} ${escapeHtml(a.vehicleInfo?.modelName)} (${escapeHtml(a.vehicleInfo?.color)})</div>
+                      <div class="text-xs text-slate-500">ทะเบียน: ${escapeHtml(a.vehicleInfo?.licensePlate || '-')} • ไมล์: ${fmtInt(a.vehicleInfo?.mileage)} กม.</div>
+                    </td>
+                    <td>${a.inspectionCompleted ? statusBadge('APPROVED', 'ตรวจสภาพแล้ว') : statusBadge('PENDING', 'รอตรวจสภาพ')}</td>
+                    <td class="text-right tabular-nums font-semibold">฿${fmtMoney(a.estimatedReconCost)}</td>
+                    <td class="text-xs text-slate-600">${escapeHtml(a.inspectedBy?.fullName || '-')}</td>
+                    <td>${statusBadge(a.approvalStatus)}</td>
+                    <td class="text-right whitespace-nowrap space-x-1">
+                      ${
+                        canDoQC
+                          ? `<button type="button" data-inspect-apr="${a._id}" class="btn-primary btn-sm">บันทึกผลตรวจสภาพ</button>`
+                          : ''
+                      }
+                      <button type="button" data-print-apr="${a._id}" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-3.5 h-3.5"></i></button>
+                    </td>
+                  </tr>
+                `
+                        )
+                        .join('')
+                    : `<tr><td colspan="7" class="text-center py-10 text-slate-400">ไม่มีรายการตรวจสภาพรถมือ 2</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+        `
+        }
+      </div>
+    `;
+
+    container.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.tab;
+        load();
+      };
+    });
+    container.querySelector('#prep-type-sel')?.addEventListener('change', (e) => {
+      prepTypeFilter = e.target.value;
+      load();
+    });
+    container.querySelector('#prep-qc-sel')?.addEventListener('change', (e) => {
+      qcFilter = e.target.value;
+      load();
+    });
+    container.querySelector('#btn-new-prep')?.addEventListener('click', openNewPrepModal);
+    container.querySelectorAll('[data-print-prep]').forEach((b) => {
+      b.onclick = () => openPrintWindow('PREP', b.dataset.printPrep);
+    });
+    container.querySelectorAll('[data-print-apr]').forEach((b) => {
+      b.onclick = () => openPrintWindow('APPRAISAL', b.dataset.printApr);
+    });
+    container.querySelectorAll('[data-open-prep]').forEach((b) => {
+      b.onclick = () => openPrepModal(b.dataset.openPrep);
+    });
+    container.querySelectorAll('[data-inspect-apr]').forEach((b) => {
+      b.onclick = () => openUsedInspectModal(b.dataset.inspectApr);
+    });
+
+    refreshIcons();
+  }
+
+  async function openPrepModal(id) {
+    const res = await api.get(`/api/preps/${id}`);
+    const prep = res.data;
+    let checklist = (prep.checklistItems || []).map((c) => ({ ...c }));
+    let beforePhotos = [...(prep.beforePhotos || [])];
+    let afterPhotos = [...(prep.afterPhotos || [])];
+
+    const { overlay, close } = openModal({
+      title: `ใบตรวจรับและเตรียมรถ (ใบที่ 2) — ${prep.docNo}`,
+      subtitle: `${DOC_TYPE_LABELS[prep.prepType]} • ${prep.vehicleId?.brand} ${prep.vehicleId?.modelSnapshot?.modelName} (VIN: ${prep.vehicleId?.vin})`,
+      size: 'xl',
+      bodyHtml: `
+        <div class="space-y-5 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
+            <div class="flex items-center gap-3">
+              <span>สถานะ QC: ${statusBadge(prep.qcStatus)}</span>
+              <span>สถานะรถ: ${statusBadge(prep.vehicleId?.status)}</span>
+            </div>
+            <button type="button" id="prep-print-btn" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ใบที่ 2 (A4)</button>
+          </div>
+
+          <!-- Checklist -->
+          <div>
+            <h4 class="font-display font-semibold text-slate-800 mb-2">รายการตรวจเช็ก (Checklist)</h4>
+            <div id="prep-checklist-box" class="space-y-1.5 border border-slate-200 rounded-lg p-3"></div>
+          </div>
+
+          <!-- Issued Parts (Auto Unit Costing) -->
+          <div class="border border-slate-200 rounded-lg overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <h4 class="font-display font-semibold text-slate-800">อะไหล่ / ชุดแต่งที่เบิกเข้าคันนี้ (คำนวณต้นทุนรายคันอัตโนมัติ)</h4>
+            </div>
+            <div class="p-3 space-y-3">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU / รายการ</th>
+                    <th class="text-right">จำนวน</th>
+                    ${canSeeCosts ? '<th class="text-right">ต้นทุน/หน่วย</th><th class="text-right">รวมต้นทุน</th>' : ''}
+                    <th>ผู้เบิก</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    (prep.issuedParts || []).length
+                      ? prep.issuedParts
+                          .map(
+                            (p) => `
+                    <tr>
+                      <td><strong>${escapeHtml(p.name)}</strong> <span class="text-xs text-slate-500">(${escapeHtml(p.sku)})</span></td>
+                      <td class="text-right tabular-nums">${fmtInt(p.qty)}</td>
+                      ${canSeeCosts ? `<td class="text-right tabular-nums">฿${fmtMoney(p.unitCost)}</td><td class="text-right tabular-nums font-semibold">฿${fmtMoney(p.totalCost)}</td>` : ''}
+                      <td class="text-xs text-slate-500">${escapeHtml(p.issuedBy?.fullName || '-')}</td>
+                    </tr>
+                  `
+                          )
+                          .join('')
+                      : `<tr><td colspan="${canSeeCosts ? 5 : 3}" class="text-center py-4 text-slate-400">ยังไม่มีการเบิกอะไหล่</td></tr>`
+                  }
+                </tbody>
+              </table>
+
+              ${
+                canIssuePart
+                  ? `
+                <form id="issue-part-form" class="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-200">
+                  <div class="flex-1 min-w-[220px]">
+                    <label class="text-xs font-semibold text-slate-600">เบิกอะไหล่/ชุดแต่งเพิ่ม (ฝ่ายสต็อก)</label>
+                    <select name="productId" required class="input-field">
+                      ${products
+                        .map(
+                          (pr) =>
+                            `<option value="${pr._id}">${escapeHtml(pr.sku)} - ${escapeHtml(pr.name)} (คงเหลือ ${pr.sellableQty} ${escapeHtml(pr.unit)})</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <div class="w-24">
+                    <label class="text-xs font-semibold text-slate-600">จำนวน</label>
+                    <input type="number" name="qty" min="1" value="1" required class="input-field tabular-nums" />
+                  </div>
+                  <button type="submit" class="btn-primary">ตัดเบิกเข้าคันนี้</button>
+                </form>
+              `
+                  : ''
+              }
+            </div>
+          </div>
+
+          ${
+            canSetLabor
+              ? `
+          <!-- External Labor Cost (Hidden from INSPECTION/INVENTORY/SALES) -->
+          <form id="prep-labor-form" class="p-3.5 bg-blue-50/50 border border-blue-200 rounded-lg flex flex-wrap items-end gap-3">
+            <div class="w-44">
+              <label class="form-label">ค่าแรง/ค่าซ่อมภายนอก (บาท)</label>
+              <input type="number" name="externalLaborCost" min="0" value="${prep.externalLaborCost || 0}" class="input-field tabular-nums" />
+            </div>
+            <div class="flex-1 min-w-[200px]">
+              <label class="form-label">รายละเอียดค่าซ่อม/ขัดสีภายนอก</label>
+              <input name="externalLaborNote" value="${escapeHtml(prep.externalLaborNote || '')}" class="input-field" placeholder="เช่น ค่าทำสีบังโคลน ค่าขัดสีเคลือบเงา" />
+            </div>
+            <button type="submit" class="btn-primary">บันทึกค่าแรงเข้าต้นทุนรถ</button>
+          </form>
+          `
+              : ''
+          }
+
+          <!-- Photos Before / After -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="border border-slate-200 rounded-lg p-3 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-xs text-slate-700">รูปก่อนเตรียมรถ (Before)</span>
+                ${
+                  canEditPrep
+                    ? `<label class="btn-secondary btn-sm cursor-pointer">
+                  + อัปโหลดรูป
+                  <input type="file" id="upload-before" accept="image/*" multiple class="hidden" />
+                </label>`
+                    : ''
+                }
+              </div>
+              <div id="before-gallery">${renderPhotoGallery(beforePhotos)}</div>
+            </div>
+            <div class="border border-slate-200 rounded-lg p-3 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-xs text-slate-700">รูปหลังเตรียมรถ / QC (After)</span>
+                ${
+                  canEditPrep
+                    ? `<label class="btn-secondary btn-sm cursor-pointer">
+                  + อัปโหลดรูป
+                  <input type="file" id="upload-after" accept="image/*" multiple class="hidden" />
+                </label>`
+                    : ''
+                }
+              </div>
+              <div id="after-gallery">${renderPhotoGallery(afterPhotos)}</div>
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label">บันทึกหมายเหตุการเตรียมรถ / ผลตรวจ QC</label>
+            <textarea id="prep-qc-note" rows="2" ${!canEditPrep ? 'disabled' : ''} class="input-field">${escapeHtml(prep.qcNote || '')}</textarea>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        ${canEditPrep ? `<button type="button" id="btn-save-prep" class="btn-secondary">บันทึกความคืบหน้า</button>` : `<button type="button" data-close-modal class="btn-secondary">ปิด</button>`}
+        ${
+          canDoQC
+            ? `
+          <button type="button" id="btn-qc-fail" class="btn-rose">ไม่ผ่าน QC (ส่งแก้ไข)</button>
+          <button type="button" id="btn-qc-pass" class="btn-emerald"><i data-lucide="check-circle" class="w-4 h-4"></i> อนุมัติผ่าน QC (QC_PASSED)</button>
+        `
+            : ''
+        }
+      `,
+    });
+
+    function renderChecklist() {
+      const box = overlay.querySelector('#prep-checklist-box');
+      box.innerHTML = checklist
+        .map(
+          (c, i) => `
+        <label class="flex items-center gap-2.5 p-1.5 rounded hover:bg-slate-50 cursor-pointer">
+          <input type="checkbox" data-chk="${i}" ${c.checked ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-[#1D4ED8]" />
+          <span class="${c.checked ? 'line-through text-slate-400' : 'text-slate-800'}">${escapeHtml(c.item)}</span>
+        </label>
+      `
+        )
+        .join('');
+      box.querySelectorAll('[data-chk]').forEach((cb) => {
+        cb.onchange = () => {
+          checklist[Number(cb.dataset.chk)].checked = cb.checked;
+          renderChecklist();
+        };
+      });
+    }
+    renderChecklist();
+
+    overlay.querySelector('#prep-print-btn').onclick = () => openPrintWindow('PREP', prep._id);
+
+    overlay.querySelector('#upload-before')?.addEventListener('change', async (e) => {
+      if (!e.target.files.length) return;
+      try {
+        const up = await api.upload(e.target.files, 'PREPS', prep.docNo, 'รูปก่อนเตรียมรถ', 'รูปก่อนเตรียมรถ');
+        beforePhotos.push(...up.data.map((f) => ({ fileId: f.fileId, caption: 'รูปก่อนเตรียมรถ' })));
+        overlay.querySelector('#before-gallery').innerHTML = renderPhotoGallery(beforePhotos);
+        toast('อัปโหลดรูปก่อนเตรียมรถเรียบร้อย (กดบันทึกเพื่อยืนยัน)');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#upload-after')?.addEventListener('change', async (e) => {
+      if (!e.target.files.length) return;
+      try {
+        const up = await api.upload(e.target.files, 'PREPS', prep.docNo, 'รูปหลังเตรียมรถ-QC', 'รูปหลังเตรียมรถ-QC');
+        afterPhotos.push(...up.data.map((f) => ({ fileId: f.fileId, caption: 'รูปหลังเตรียมรถ-QC' })));
+        overlay.querySelector('#after-gallery').innerHTML = renderPhotoGallery(afterPhotos);
+        toast('อัปโหลดรูปหลังเตรียมรถ/QC เรียบร้อย (กดบันทึกเพื่อยืนยัน)');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#issue-part-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const r = await api.post(`/api/preps/${prep._id}/issue-part`, {
+          productId: fd.get('productId'),
+          qty: Number(fd.get('qty')),
+        });
+        toast(r.message);
+        await refreshProducts();
+        close();
+        load();
+        openPrepModal(prep._id);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#prep-labor-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const r = await api.put(`/api/preps/${prep._id}/labor-cost`, {
+          externalLaborCost: Number(fd.get('externalLaborCost')),
+          externalLaborNote: fd.get('externalLaborNote'),
+        });
+        toast(r.message);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#btn-save-prep')?.addEventListener('click', async () => {
+      try {
+        const r = await api.put(`/api/preps/${prep._id}`, {
+          checklistItems: checklist,
+          beforePhotos,
+          afterPhotos,
+          qcNote: overlay.querySelector('#prep-qc-note').value,
+        });
+        toast(r.message);
+        close();
+        load();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#btn-qc-pass')?.addEventListener('click', async () => {
+      try {
+        await api.put(`/api/preps/${prep._id}`, {
+          checklistItems: checklist,
+          beforePhotos,
+          afterPhotos,
+          qcNote: overlay.querySelector('#prep-qc-note').value,
+        });
+        const r = await api.put(`/api/preps/${prep._id}/qc`, {
+          qcStatus: 'QC_PASSED',
+          qcNote: overlay.querySelector('#prep-qc-note').value,
+          checklistItems: checklist,
+        });
+        toast(r.message);
+        close();
+        load();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    overlay.querySelector('#btn-qc-fail')?.addEventListener('click', async () => {
+      try {
+        const r = await api.put(`/api/preps/${prep._id}/qc`, {
+          qcStatus: 'QC_FAILED',
+          qcNote: overlay.querySelector('#prep-qc-note').value,
+          checklistItems: checklist,
+        });
+        toast(r.message, 'warning');
+        close();
+        load();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  }
+
+  async function openUsedInspectModal(id) {
+    const res = await api.get(`/api/purchases/${id}`);
+    const apr = res.data;
+    let rows = (apr.inspectionChecklist || []).map((r) => ({ ...r }));
+    let photos = [...(apr.photos || [])];
+
+    const { overlay, close } = openModal({
+      title: `ตรวจสภาพรถมือ 2 (ใบที่ 1) — ${apr.docNo}`,
+      subtitle: `${apr.vehicleInfo?.brand} ${apr.vehicleInfo?.modelName} ทะเบียน ${apr.vehicleInfo?.licensePlate || '-'}`,
+      size: 'xl',
+      bodyHtml: `
+        <div class="space-y-4 text-sm">
+          <div id="apr-chk-table"></div>
+          <div class="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <span class="font-semibold text-amber-900">งบประมาณเก็บงานซ่อมรวมที่ประเมิน (บาท):</span>
+            <input type="number" id="apr-recon-total" value="${apr.estimatedReconCost || 0}" class="input-field w-40 text-right font-bold tabular-nums" />
+          </div>
+          <div class="border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-xs text-slate-700">รูปถ่ายสภาพรถรอบคัน / จุดตำหนิ</span>
+              <label class="btn-secondary btn-sm cursor-pointer">
+                + อัปโหลดรูปตรวจสภาพ
+                <input type="file" id="apr-upload-photos" accept="image/*" multiple class="hidden" />
+              </label>
+            </div>
+            <div id="apr-photo-box">${renderPhotoGallery(photos)}</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" data-close-modal class="btn-secondary">ยกเลิก</button>
+        <button type="button" id="btn-submit-inspect" class="btn-emerald">บันทึกผลตรวจสภาพรถมือ 2</button>
+      `,
+    });
+
+    function renderRows() {
+      const total = rows.reduce((s, r) => s + Number(r.estimatedCost || 0), 0);
+      overlay.querySelector('#apr-recon-total').value = total;
+      overlay.querySelector('#apr-chk-table').innerHTML = `
+        <table class="data-table border border-slate-200">
+          <thead><tr><th>หมวด</th><th>รายการตรวจเช็ก</th><th>ผลตรวจ</th><th>หมายเหตุ/ตำหนิ</th><th class="text-right">ประเมินค่าซ่อม (บาท)</th></tr></thead>
+          <tbody>
+            ${rows
+              .map(
+                (r, idx) => `
+              <tr>
+                <td class="text-xs text-slate-500">${escapeHtml(r.category)}</td>
+                <td>${escapeHtml(r.item)}</td>
+                <td>
+                  <select data-i="${idx}" data-f="status" class="input-field py-1 text-xs">
+                    <option value="OK" ${r.status === 'OK' ? 'selected' : ''}>ปกติ (OK)</option>
+                    <option value="REPAIR" ${r.status === 'REPAIR' ? 'selected' : ''}>ซ่อม (REPAIR)</option>
+                    <option value="REPLACE" ${r.status === 'REPLACE' ? 'selected' : ''}>เปลี่ยนใหม่ (REPLACE)</option>
+                  </select>
+                </td>
+                <td><input data-i="${idx}" data-f="note" value="${escapeHtml(r.note || '')}" class="input-field py-1 text-xs" /></td>
+                <td class="w-32"><input type="number" min="0" data-i="${idx}" data-f="estimatedCost" value="${r.estimatedCost || 0}" class="input-field py-1 text-xs text-right tabular-nums" /></td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      `;
+      overlay.querySelectorAll('[data-f]').forEach((inp) => {
+        inp.onchange = () => {
+          const i = Number(inp.dataset.i);
+          const f = inp.dataset.f;
+          rows[i][f] = f === 'estimatedCost' ? Number(inp.value || 0) : inp.value;
+          if (f === 'estimatedCost') {
+            overlay.querySelector('#apr-recon-total').value = rows.reduce(
+              (s, r) => s + Number(r.estimatedCost || 0),
+              0
+            );
+          }
+        };
+      });
+    }
+    renderRows();
+
+    overlay.querySelector('#apr-upload-photos').onchange = async (e) => {
+      if (!e.target.files.length) return;
+      try {
+        const up = await api.upload(
+          e.target.files,
+          'APPRAISALS',
+          apr.docNo,
+          'รูปถ่ายสภาพรถรอบคัน-จุดตำหนิ',
+          'รูปถ่ายสภาพรถรอบคัน-จุดตำหนิ'
+        );
+        photos.push(...up.data.map((f) => ({ fileId: f.fileId, caption: 'รูปถ่ายสภาพรถรอบคัน-จุดตำหนิ' })));
+        overlay.querySelector('#apr-photo-box').innerHTML = renderPhotoGallery(photos);
+        toast('อัปโหลดรูปถ่ายสภาพรถรอบคันสำเร็จ');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    overlay.querySelector('#btn-submit-inspect').onclick = async () => {
+      try {
+        const r = await api.put(`/api/purchases/${apr._id}/inspection`, {
+          inspectionChecklist: rows,
+          estimatedReconCost: Number(overlay.querySelector('#apr-recon-total').value || 0),
+          photos,
+        });
+        toast(r.message);
+        close();
+        load();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+  }
+
+  async function openNewPrepModal() {
+    const vehRes = await api.get('/api/vehicles', { limit: 100 });
+    const vehicles = (vehRes.data || []).filter((v) => !['DELIVERED', 'CANCELLED'].includes(v.status));
+    if (!vehicles.length) {
+      toast('ไม่พบรถที่สามารถเปิดใบเตรียมรถได้', 'warning');
+      return;
+    }
+    openModal({
+      title: 'เปิดใบตรวจรับและเตรียมรถ (เอกสารใบที่ 2)',
+      size: 'sm',
+      bodyHtml: `
+        <form id="new-prep-form" class="space-y-3 text-sm">
+          <div>
+            <label class="form-label">เลือกรถในคลัง *</label>
+            <select name="vehicleId" required class="input-field">
+              ${vehicles
+                .map(
+                  (v) =>
+                    `<option value="${v._id}">${escapeHtml(v.brand)} ${escapeHtml(v.modelSnapshot?.modelName)} (${escapeHtml(v.color)}) — ${escapeHtml(v.vin)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div>
+            <label class="form-label">ประเภทงานเตรียมรถ *</label>
+            <select name="prepType" required class="input-field">
+              <option value="NEW_PDI">PDI รถใหม่ (NEW_PDI)</option>
+              <option value="USED_RECON">เก็บงานรถมือ 2 (USED_RECON)</option>
+              <option value="ACCESSORY_INSTALL">ติดตั้งชุดแต่ง (ACCESSORY_INSTALL)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">หมายเหตุ</label>
+            <input name="qcNote" class="input-field" placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)" />
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" data-close-modal class="btn-secondary">ยกเลิก</button>
+        <button type="submit" form="new-prep-form" class="btn-primary">เปิดใบเตรียมรถ</button>
+      `,
+      onMount(ov, close) {
+        ov.querySelector('#new-prep-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            const r = await api.post('/api/preps', Object.fromEntries(new FormData(e.target)));
+            toast(r.message);
+            close();
+            load();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      },
+    });
+  }
+
+  await load();
+}

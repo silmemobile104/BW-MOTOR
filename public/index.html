@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BW MOTOR — ระบบจัดการโชว์รูมและศูนย์บริการ (DMS &amp; ERP)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Sarabun', 'sans-serif'],
+            display: ['Prompt', 'sans-serif'],
+          },
+          colors: {
+            navy: '#0F172A',
+            royal: '#1D4ED8',
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body class="bg-[#F8FAFC] text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-900">
+  <!-- Login Screen -->
+  <div id="login-view" class="hidden min-h-screen flex items-center justify-center p-6 bg-gradient-to-br from-slate-100 via-[#F8FAFC] to-blue-50">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+      <div class="bg-[#0F172A] px-8 py-7 text-white">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-[#1D4ED8] flex items-center justify-center shadow-lg">
+            <i data-lucide="bike" class="w-6 h-6 text-white"></i>
+          </div>
+          <div>
+            <h1 class="font-display text-xl font-bold tracking-wide">BW MOTOR</h1>
+            <p class="text-xs text-slate-300">Internal DMS &amp; ERP • Honda &amp; Yamaha</p>
+          </div>
+        </div>
+      </div>
+
+      <form id="login-form" class="p-8 space-y-5">
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-1.5">ชื่อผู้ใช้งาน (Username)</label>
+          <input
+            id="login-username"
+            name="username"
+            type="text"
+            required
+            autocomplete="username"
+            placeholder="เช่น admin_mgmt, sales1, acc1"
+            class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:border-[#1D4ED8]"
+          />
+        </div>
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-1.5">รหัสผ่าน (Password)</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            required
+            autocomplete="current-password"
+            placeholder="••••••••"
+            class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:border-[#1D4ED8]"
+          />
+        </div>
+        <div id="login-error" class="hidden text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3.5 py-2.5"></div>
+        <button
+          type="submit"
+          id="login-submit-btn"
+          class="w-full py-2.5 px-4 rounded-lg bg-[#1D4ED8] hover:bg-blue-800 text-white font-display font-medium transition flex items-center justify-center gap-2 shadow-sm"
+        >
+          <i data-lucide="log-in" class="w-4 h-4"></i>
+          เข้าสู่ระบบหลังบ้าน
+        </button>
+
+        <div class="pt-4 border-t border-slate-100">
+          <p class="text-xs font-semibold text-slate-500 mb-2">บัญชีทดสอบ 6 ฝ่าย (รหัสผ่าน: <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">123456</code>)</p>
+          <div class="grid grid-cols-2 gap-1.5 text-xs">
+            <button type="button" data-quick-user="admin_mgmt" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">admin_mgmt</span><span class="block text-[11px] text-slate-500">ฝ่ายบริหาร</span>
+            </button>
+            <button type="button" data-quick-user="purchasing1" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">purchasing1</span><span class="block text-[11px] text-slate-500">ฝ่ายจัดซื้อ</span>
+            </button>
+            <button type="button" data-quick-user="qc1" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">qc1</span><span class="block text-[11px] text-slate-500">ฝ่ายตรวจสอบรถ</span>
+            </button>
+            <button type="button" data-quick-user="stock1" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">stock1</span><span class="block text-[11px] text-slate-500">ฝ่ายสต็อก</span>
+            </button>
+            <button type="button" data-quick-user="sales1" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">sales1</span><span class="block text-[11px] text-slate-500">ฝ่ายขาย</span>
+            </button>
+            <button type="button" data-quick-user="acc1" class="quick-login-btn text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-blue-50 hover:border-blue-300 transition">
+              <span class="font-semibold text-slate-800">acc1</span><span class="block text-[11px] text-slate-500">ฝ่ายบัญชี</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="hidden min-h-screen flex">
+    <!-- Fixed Left Sidebar (260px) -->
+    <aside class="w-[260px] fixed inset-y-0 left-0 bg-white border-r border-slate-200 flex flex-col z-30">
+      <div class="h-16 bg-[#0F172A] px-5 flex items-center gap-3 shrink-0">
+        <div class="w-9 h-9 rounded-lg bg-[#1D4ED8] flex items-center justify-center shrink-0">
+          <i data-lucide="bike" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="font-display font-bold text-white text-base leading-tight tracking-wide">BW MOTOR</div>
+          <div class="text-[11px] text-slate-300 truncate">Honda &amp; Yamaha DMS/ERP</div>
+        </div>
+      </div>
+
+      <nav id="sidebar-nav" class="flex-1 overflow-y-auto px-3 py-4 space-y-1"></nav>
+
+      <div class="p-3 border-t border-slate-200 bg-slate-50 text-xs text-slate-500">
+        <div id="sidebar-drive-indicator" class="flex items-center gap-2"></div>
+      </div>
+    </aside>
+
+    <!-- Right Workspace -->
+    <div class="flex-1 pl-[260px] flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="h-16 bg-white border-b border-slate-200 sticky top-0 z-20 px-6 flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <h2 id="page-title" class="font-display text-lg font-semibold text-slate-900 truncate">ภาพรวมโชว์รูม</h2>
+          <p id="page-subtitle" class="text-xs text-slate-500 truncate">ระบบจัดการภายในครบวงจร BW MOTOR</p>
+        </div>
+
+        <div class="flex items-center gap-3 shrink-0">
+          <div class="text-right">
+            <div id="topbar-user-name" class="text-sm font-semibold text-slate-900 leading-tight">-</div>
+            <div id="topbar-user-role" class="text-xs text-[#1D4ED8] font-medium">-</div>
+          </div>
+          <div class="h-8 w-px bg-slate-200"></div>
+          <button
+            id="btn-change-password"
+            title="เปลี่ยนรหัสผ่าน"
+            class="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
+          >
+            <i data-lucide="key-round" class="w-4 h-4"></i>
+          </button>
+          <button
+            id="btn-logout"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition"
+          >
+            <i data-lucide="log-out" class="w-4 h-4"></i>
+            ออกจากระบบ
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Dynamic Content -->
+      <main id="main-content" class="flex-1 p-6 max-w-[1600px] w-full mx-auto"></main>
+    </div>
+  </div>
+
+  <!-- Global Modal Container -->
+  <div id="modal-root"></div>
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-md w-full pointer-events-none"></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

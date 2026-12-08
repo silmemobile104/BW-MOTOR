@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs & Coverage
+*.log
+npm-debug.log*
+coverage/
+
+# Temporary / Local Uploads
+tmp/
+uploads/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

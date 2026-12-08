@@ -1,0 +1,383 @@
+const VehiclePrep = require('../models/VehiclePrep');
+const Vehicle = require('../models/Vehicle');
+const Product = require('../models/Product');
+const PurchaseAppraisal = require('../models/PurchaseAppraisal');
+const SalesDeal = require('../models/SalesDeal');
+const StockMovement = require('../models/StockMovement');
+const { generateDocNo } = require('../utils/counter');
+const { sanitizeForRole } = require('../utils/sanitize');
+const { recalculateVehicleCost } = require('../services/costingService');
+const { round2 } = require('../utils/finance');
+const { logAudit } = require('../utils/audit');
+const { createError } = require('../middlewares/errorHandler');
+
+const DEFAULT_PREP_CHECKLISTS = {
+  NEW_PDI: [
+    { item: 'ตรวจเช็กเลขตัวถังและเลขเครื่องตรงใบคุมรถ', checked: false },
+    { item: 'ตรวจสภาพสีภายนอกรอบคัน ไม่มีรอยขีดข่วน', checked: false },
+    { item: 'เติมประจุแบตเตอรี่และตรวจระบบไฟ/กุญแจ 2 ชุด', checked: false },
+    { item: 'ตรวจลมยาง ระบบเบรก และทดสอบสตาร์ท (PDI)', checked: false },
+  ],
+  USED_RECON: [
+    { item: 'ตรวจเช็กเลขตัวถัง/เลขเครื่องตรงเล่มทะเบียน', checked: false },
+    { item: 'เปลี่ยนถ่ายน้ำมันเครื่อง ไส้กรอง และเช็กระยะ', checked: false },
+    { item: 'ตรวจซ่อมช่วงล่าง ระบบเบรก และระบบไฟ', checked: false },
+    { item: 'ล้างขัดสีทำความสะอาดและทดสอบขับขี่ QC', checked: false },
+  ],
+  ACCESSORY_INSTALL: [
+    { item: 'ตรวจรายการชุดแต่งตรงตามใบจอง/สัญญาขาย', checked: false },
+    { item: 'ติดตั้งชุดแต่งและขันแน่นตามมาตรฐานความปลอดภัย', checked: false },
+    { item: 'ตรวจสอบความเรียบร้อยรอบคันและทดสอบใช้งานหลังติดตั้ง', checked: false },
+  ],
+};
+
+async function listPreps(req, res, next) {
+  try {
+    const { qcStatus, prepType, vehicleId, search, page = 1, limit = 30 } = req.query;
+    const filter = {};
+    if (qcStatus) filter.qcStatus = qcStatus;
+    if (prepType) filter.prepType = prepType;
+    if (vehicleId) filter.vehicleId = vehicleId;
+    if (search) {
+      const rx = new RegExp(String(search).trim(), 'i');
+      const matchedVehicles = await Vehicle.find({
+        $or: [{ vin: rx }, { licensePlate: rx }, { 'modelSnapshot.modelName': rx }],
+      })
+        .select('_id')
+        .lean();
+      filter.$or = [{ docNo: rx }, { vehicleId: { $in: matchedVehicles.map((v) => v._id) } }];
+    }
+
+    const skip = (Number(page) - 1) * Number(limit);
+    const [items, total] = await Promise.all([
+      VehiclePrep.find(filter)
+        .populate('vehicleId', 'vin engineNo brand modelSnapshot color condition status licensePlate year')
+        .populate('salesDealId', 'docNo')
+        .populate('inspectedBy', 'fullName')
+        .populate('createdBy', 'fullName')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(Number(limit))
+        .lean(),
+      VehiclePrep.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: sanitizeForRole(items, req.user.role),
+      total,
+      page: Number(page),
+      limit: Number(limit),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getPrep(req, res, next) {
+  try {
+    const prep = await VehiclePrep.findById(req.params.id)
+      .populate('vehicleId')
+      .populate('salesDealId', 'docNo saleType bundledAccessories')
+      .populate('issuedParts.productId', 'sku name unit')
+      .populate('issuedParts.issuedBy', 'fullName')
+      .populate('inspectedBy', 'fullName')
+      .populate('createdBy', 'fullName')
+      .lean();
+    if (!prep) throw createError(404, 'ไม่พบเอกสารใบตรวจรับและเตรียมรถ (ใบที่ 2)');
+
+    res.json({
+      success: true,
+      data: sanitizeForRole(prep, req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function createPrep(req, res, next) {
+  try {
+    const { vehicleId, salesDealId, prepType, checklistItems, qcNote = '' } = req.body;
+    const vehicle = await Vehicle.findById(vehicleId);
+    if (!vehicle) throw createError(404, 'ไม่พบข้อมูลรถที่เลือก');
+
+    const docNo = await generateDocNo('PRP');
+    const prep = await VehiclePrep.create({
+      docNo,
+      vehicleId: vehicle._id,
+      salesDealId: salesDealId || undefined,
+      prepType,
+      checklistItems:
+        Array.isArray(checklistItems) && checklistItems.length
+          ? checklistItems
+          : DEFAULT_PREP_CHECKLISTS[prepType] || [],
+      qcStatus: 'IN_PROGRESS',
+      qcNote,
+      createdBy: req.user._id,
+    });
+
+    if (['NEW_PDI', 'USED_RECON'].includes(prepType) && vehicle.status === 'WAIT_RECEIVING') {
+      vehicle.status = 'IN_PREP';
+      await vehicle.save();
+    }
+
+    await logAudit({
+      user: req.user,
+      action: 'CREATE_VEHICLE_PREP',
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      after: { vehicleVin: vehicle.vin, prepType },
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `เปิดใบตรวจรับและเตรียมรถเลขที่ ${prep.docNo} เรียบร้อยแล้ว`,
+      data: sanitizeForRole(prep.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updatePrep(req, res, next) {
+  try {
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    const { checklistItems, beforePhotos, afterPhotos, qcNote } = req.body;
+    if (Array.isArray(checklistItems)) prep.checklistItems = checklistItems;
+    if (Array.isArray(beforePhotos)) prep.beforePhotos = beforePhotos;
+    if (Array.isArray(afterPhotos)) prep.afterPhotos = afterPhotos;
+    if (qcNote !== undefined) prep.qcNote = qcNote;
+
+    await prep.save();
+
+    res.json({
+      success: true,
+      message: 'บันทึกข้อมูลใบเตรียมรถเรียบร้อยแล้ว',
+      data: sanitizeForRole(prep.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Issue parts/accessories from Inventory into VehiclePrep (Doc 2)
+ * Triggers HARD LOCK #1: Auto Unit Costing on Vehicle immediately!
+ */
+async function issuePartToPrep(req, res, next) {
+  try {
+    const { productId, qty } = req.body;
+    const issueQty = Number(qty || 0);
+    if (!productId || issueQty <= 0) {
+      throw createError(400, 'กรุณาเลือกสินค้าและระบุจำนวนเบิกมากกว่า 0');
+    }
+
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    const product = await Product.findById(productId);
+    if (!product) throw createError(404, 'ไม่พบอะไหล่/ชุดแต่งในคลัง');
+    if (product.sellableQty < issueQty) {
+      throw createError(
+        400,
+        `สต็อกพร้อมขายของ ${product.name} ไม่เพียงพอ (คงเหลือ ${product.sellableQty} ${product.unit})`
+      );
+    }
+
+    product.sellableQty -= issueQty;
+    await product.save();
+
+    const unitCost = Number(product.avgCost || 0);
+    const totalCost = round2(unitCost * issueQty);
+
+    prep.issuedParts.push({
+      productId: product._id,
+      sku: product.sku,
+      name: product.name,
+      qty: issueQty,
+      unitCost,
+      totalCost,
+      issuedBy: req.user._id,
+      issuedAt: new Date(),
+    });
+    await prep.save();
+
+    await StockMovement.create({
+      docNo: prep.docNo,
+      productId: product._id,
+      type: 'VEHICLE_PREP_OUT',
+      bucket: 'SELLABLE',
+      qtyChange: -issueQty,
+      unitCost,
+      refDocType: 'VehiclePrep',
+      refDocId: prep._id,
+      refDocNo: prep.docNo,
+      performedBy: req.user._id,
+      note: `เบิกอะไหล่/ชุดแต่งเข้าใบเตรียมรถ ${prep.docNo}`,
+      approvalStatus: 'APPROVED',
+    });
+
+    // HARD LOCK #1: Automatically recalculate vehicle unit cost!
+    await recalculateVehicleCost(prep.vehicleId);
+
+    await logAudit({
+      user: req.user,
+      action: 'ISSUE_PART_TO_PREP',
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      after: { sku: product.sku, qty: issueQty },
+    });
+
+    res.json({
+      success: true,
+      message: `ตัดเบิก ${product.name} จำนวน ${issueQty} ${product.unit} เข้าใบเตรียมรถ และอัปเดตต้นทุนรายคันอัตโนมัติแล้ว`,
+      data: sanitizeForRole(prep.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Record external labor/recon cost on Doc 2 (Accounting / Management / Purchasing)
+ * Triggers HARD LOCK #1: Auto Unit Costing immediately!
+ */
+async function updatePrepLaborCost(req, res, next) {
+  try {
+    const { externalLaborCost, externalLaborNote = '' } = req.body;
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    prep.externalLaborCost = Math.max(0, Number(externalLaborCost || 0));
+    prep.externalLaborNote = externalLaborNote;
+    await prep.save();
+
+    // HARD LOCK #1: Auto Unit Costing
+    const updatedVehicle = await recalculateVehicleCost(prep.vehicleId);
+
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE_PREP_LABOR_COST',
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      after: {
+        externalLaborCost: prep.externalLaborCost,
+        vehicleTotalCost: updatedVehicle?.costSummary?.totalCost,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'บันทึกค่าแรง/ค่าซ่อมภายนอก และอัปเดตต้นทุนรวมรายคันอัตโนมัติแล้ว',
+      data: sanitizeForRole(prep.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Submit QC Result (INSPECTION / MANAGEMENT)
+ * HARD LOCK #2: Transitions vehicle to READY_FOR_SALE only if Doc 1 APPROVED & QC_PASSED
+ */
+async function submitQC(req, res, next) {
+  try {
+    const { qcStatus, qcNote = '', checklistItems } = req.body;
+    if (!['QC_PASSED', 'QC_FAILED', 'IN_PROGRESS'].includes(qcStatus)) {
+      throw createError(400, 'สถานะ QC ไม่ถูกต้อง');
+    }
+
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    if (Array.isArray(checklistItems)) {
+      prep.checklistItems = checklistItems;
+    }
+
+    const vehicle = await Vehicle.findById(prep.vehicleId);
+    if (!vehicle) throw createError(404, 'ไม่พบรถที่เชื่อมโยงกับใบเตรียมรถนี้');
+
+    if (qcStatus === 'QC_PASSED') {
+      // HARD LOCK #2: Check Doc 1 Approval before marking READY_FOR_SALE
+      if (['NEW_PDI', 'USED_RECON'].includes(prep.prepType) && vehicle.sourceAppraisalId) {
+        const doc1 = await PurchaseAppraisal.findById(vehicle.sourceAppraisalId);
+        if (!doc1 || doc1.approvalStatus !== 'APPROVED') {
+          throw createError(
+            400,
+            'ไม่สามารถอนุมัติผ่าน QC เพื่อเปิดขายได้ เนื่องจากใบที่ 1 (ใบประเมิน/PO) ยังไม่ได้รับอนุมัติ'
+          );
+        }
+      }
+
+      prep.qcStatus = 'QC_PASSED';
+      prep.qcPassedAt = new Date();
+      prep.inspectedBy = req.user._id;
+      prep.qcNote = qcNote;
+      await prep.save();
+
+      if (
+        ['NEW_PDI', 'USED_RECON'].includes(prep.prepType) &&
+        ['WAIT_RECEIVING', 'IN_PREP'].includes(vehicle.status)
+      ) {
+        vehicle.status = 'READY_FOR_SALE';
+        await vehicle.save();
+      } else if (prep.prepType === 'ACCESSORY_INSTALL' && prep.salesDealId) {
+        const deal = await SalesDeal.findById(prep.salesDealId);
+        if (deal && deal.status === 'ACTIVE') {
+          const financeOk =
+            deal.saleType === 'CASH' || deal.financeInfo?.financeStatus === 'APPROVED';
+          const discountOk =
+            !(deal.discountAmount > 0) || deal.discountApprovalStatus === 'APPROVED';
+          const settlementOk = deal.settlementStatus === 'PAYMENT_VERIFIED';
+          if (financeOk && discountOk && settlementOk && vehicle.status !== 'DELIVERED') {
+            vehicle.status = 'READY_FOR_DELIVERY';
+            await vehicle.save();
+          }
+        }
+      }
+    } else {
+      prep.qcStatus = qcStatus;
+      prep.inspectedBy = req.user._id;
+      prep.qcNote = qcNote;
+      await prep.save();
+    }
+
+    await logAudit({
+      user: req.user,
+      action: `PREP_${qcStatus}`,
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      after: { qcStatus, vehicleStatus: vehicle.status, qcNote },
+    });
+
+    res.json({
+      success: true,
+      message:
+        qcStatus === 'QC_PASSED'
+          ? `บันทึกผล QC ผ่านเรียบร้อยแล้ว (สถานะรถปัจจุบัน: ${vehicle.status})`
+          : 'บันทึกสถานะ QC เรียบร้อยแล้ว',
+      data: sanitizeForRole(
+        { prep: prep.toObject(), vehicleStatus: vehicle.status },
+        req.user.role
+      ),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  listPreps,
+  getPrep,
+  createPrep,
+  updatePrep,
+  issuePartToPrep,
+  updatePrepLaborCost,
+  submitQC,
+};

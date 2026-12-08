@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>พิมพ์เอกสาร A4 — BW MOTOR</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&family=Sarabun:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/print.css" />
+</head>
+<body>
+  <div class="no-print toolbar">
+    <div class="toolbar-left">
+      <strong id="toolbar-title">ตัวอย่างเอกสารพิมพ์ A4 — BW MOTOR</strong>
+      <span id="copy-toggle-wrap" style="display:none; margin-left: 16px;">
+        <label style="font-size: 13px; cursor: pointer;">
+          <input type="radio" name="copyMode" value="ORIGINAL" checked /> ต้นฉบับ (ORIGINAL)
+        </label>
+        <label style="font-size: 13px; margin-left: 10px; cursor: pointer;">
+          <input type="radio" name="copyMode" value="COPY" /> สำเนา (COPY)
+        </label>
+      </span>
+    </div>
+    <div class="toolbar-right">
+      <button type="button" id="btn-print-now" class="btn-print">สั่งพิมพ์กระดาษ A4 (Print)</button>
+      <button type="button" id="btn-close-tab" class="btn-close">ปิดหน้าต่าง</button>
+    </div>
+  </div>
+
+  <div id="print-sheet" class="a4-sheet">
+    <div style="text-align:center; padding: 60px; color: #64748b;">กำลังโหลดข้อมูลเอกสารจากฐานข้อมูล...</div>
+  </div>
+
+  <script type="module" src="/js/print/printApp.js"></script>
+</body>
+</html>
