@@ -138,7 +138,7 @@ const MENU_CONFIG = [
       {
         id: 'employees',
         label: 'จัดการพนักงาน',
-        subtitle: 'สร้างบัญชีพนักงาน กำหนดตำแหน่ง/ฝ่าย รีเซ็ตรหัสผ่าน และเปิด-ระงับการใช้งานระบบ',
+        subtitle: 'สร้างบัญชีพนักงาน กำหนดฝ่าย รีเซ็ตรหัสผ่าน และเปิด-ระงับการใช้งานระบบ',
         icon: 'users',
         roles: ['MANAGEMENT'],
         render: renderEmployees,

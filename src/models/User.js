@@ -3,13 +3,6 @@ const { ROLE_LIST } = require('../config/constants');
 
 const userSchema = new mongoose.Schema(
   {
-    employeeCode: {
-      type: String,
-      trim: true,
-      uppercase: true,
-      maxlength: 30,
-      default: '',
-    },
     username: {
       type: String,
       required: [true, 'กรุณาระบุชื่อผู้ใช้'],
@@ -30,24 +23,6 @@ const userSchema = new mongoose.Schema(
       required: [true, 'กรุณาระบุชื่อ-นามสกุล'],
       trim: true,
     },
-    nickname: {
-      type: String,
-      trim: true,
-      maxlength: 40,
-      default: '',
-    },
-    phone: {
-      type: String,
-      trim: true,
-      maxlength: 30,
-      default: '',
-    },
-    position: {
-      type: String,
-      trim: true,
-      maxlength: 80,
-      default: '',
-    },
     role: {
       type: String,
       enum: ROLE_LIST,
@@ -56,12 +31,6 @@ const userSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
-    },
-    note: {
-      type: String,
-      trim: true,
-      maxlength: 300,
-      default: '',
     },
     lastLoginAt: {
       type: Date,
@@ -72,6 +41,5 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, isActive: 1 });
-userSchema.index({ employeeCode: 1 });
 
 module.exports = mongoose.model('User', userSchema);

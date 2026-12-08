@@ -99,7 +99,7 @@ export async function renderEmployees(container, { user, navigate }) {
       <!-- Filter Bar (Instant Real-Time, No Search Button) -->
       <div class="card p-4 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <input id="emp-search" type="search" value="" placeholder="ค้นหา Username, ชื่อ-นามสกุล, ชื่อเล่น, รหัสพนักงาน, เบอร์โทร, ตำแหน่ง..." class="input-field w-80 max-w-full" />
+          <input id="emp-search" type="search" value="" placeholder="ค้นหา Username, ชื่อ-นามสกุล..." class="input-field w-72 max-w-full" />
           <select id="emp-role" class="input-field w-44">
             <option value="">ทุกฝ่าย (6 ฝ่าย)</option>
             ${ROLE_ORDER.map((r) => `<option value="${r}">${escapeHtml(ROLE_LABELS[r])}</option>`).join('')}
@@ -141,7 +141,7 @@ export async function renderEmployees(container, { user, navigate }) {
     const loginUrl = window.location.origin;
     const shareText = [
       `ข้อมูลเข้าสู่ระบบ BW MOTOR`,
-      `ชื่อพนักงาน: ${emp.fullName}${emp.nickname ? ` (${emp.nickname})` : ''}`,
+      `ชื่อพนักงาน: ${emp.fullName}`,
       `ฝ่าย: ${ROLE_LABELS[emp.role] || emp.role}`,
       `ลิงก์เข้าใช้งาน: ${loginUrl}`,
       `Username: ${emp.username}`,
@@ -210,38 +210,15 @@ export async function renderEmployees(container, { user, navigate }) {
       size: 'md',
       bodyHtml: `
         <form id="emp-form" class="space-y-4 text-sm">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="form-label">รหัสพนักงาน</label>
-              <input name="employeeCode" value="${escapeHtml(emp?.employeeCode || '')}" placeholder="เช่น EMP-007 (ไม่บังคับ)" class="input-field uppercase tabular-nums" />
-            </div>
-            <div>
-              <label class="form-label">ชื่อผู้ใช้ (Username) *</label>
-              <input name="username" required ${isEdit ? 'readonly' : ''} value="${escapeHtml(emp?.username || '')}" placeholder="เช่น somchai.s หรือ sales2" pattern="[a-z0-9._-]{3,40}" class="input-field font-mono lowercase ${isEdit ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''}" />
-              ${!isEdit ? `<div class="text-[11px] text-slate-400 mt-0.5">ภาษาอังกฤษพิมพ์เล็ก ตัวเลข และ . _ - (3–40 ตัวอักษร)</div>` : ''}
-            </div>
+          <div>
+            <label class="form-label">ชื่อผู้ใช้ (Username) *</label>
+            <input name="username" required ${isEdit ? 'readonly' : ''} value="${escapeHtml(emp?.username || '')}" placeholder="เช่น somchai.s หรือ sales2" pattern="[a-z0-9._-]{3,40}" class="input-field font-mono lowercase ${isEdit ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''}" />
+            ${!isEdit ? `<div class="text-[11px] text-slate-400 mt-0.5">ภาษาอังกฤษพิมพ์เล็ก ตัวเลข และ . _ - (3–40 ตัวอักษร)</div>` : ''}
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="form-label">ชื่อ-นามสกุล *</label>
-              <input name="fullName" required value="${escapeHtml(emp?.fullName || '')}" placeholder="เช่น นายสมชาย ใจดี" class="input-field" />
-            </div>
-            <div>
-              <label class="form-label">ชื่อเล่น</label>
-              <input name="nickname" value="${escapeHtml(emp?.nickname || '')}" placeholder="เช่น ชาย" class="input-field" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="form-label">เบอร์โทรศัพท์</label>
-              <input name="phone" value="${escapeHtml(emp?.phone || '')}" placeholder="เช่น 081-234-5678" class="input-field tabular-nums" />
-            </div>
-            <div>
-              <label class="form-label">ตำแหน่งงาน</label>
-              <input name="position" value="${escapeHtml(emp?.position || '')}" placeholder="เช่น พนักงานขาย, ช่างซ่อมบำรุง, ธุรการบัญชี" class="input-field" />
-            </div>
+          <div>
+            <label class="form-label">ชื่อ-นามสกุล *</label>
+            <input name="fullName" required value="${escapeHtml(emp?.fullName || '')}" placeholder="เช่น นายสมชาย ใจดี" class="input-field" />
           </div>
 
           <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -294,11 +271,6 @@ export async function renderEmployees(container, { user, navigate }) {
           `
               : ''
           }
-
-          <div>
-            <label class="form-label">หมายเหตุ</label>
-            <input name="note" value="${escapeHtml(emp?.note || '')}" placeholder="บันทึกเพิ่มเติม เช่น วันที่เริ่มงาน / สาขาที่ดูแล" class="input-field" />
-          </div>
 
           ${
             isEdit
@@ -361,13 +333,8 @@ export async function renderEmployees(container, { user, navigate }) {
           e.preventDefault();
           const fd = new FormData(form);
           const payload = {
-            employeeCode: String(fd.get('employeeCode') || '').trim().toUpperCase(),
             fullName: String(fd.get('fullName') || '').trim(),
-            nickname: String(fd.get('nickname') || '').trim(),
-            phone: String(fd.get('phone') || '').trim(),
-            position: String(fd.get('position') || '').trim(),
             role: fd.get('role') || emp?.role,
-            note: String(fd.get('note') || '').trim(),
           };
 
           if (!isEdit) {
@@ -562,10 +529,9 @@ export async function renderEmployees(container, { user, navigate }) {
       <table class="data-table">
         <thead>
           <tr>
-            <th>พนักงาน / ตำแหน่ง</th>
+            <th>ชื่อ-นามสกุล</th>
             <th>Username</th>
             <th>สิทธิ์ฝ่าย (Role)</th>
-            <th>เบอร์โทร</th>
             <th>เข้าใช้งานล่าสุด</th>
             <th>สถานะ</th>
             <th class="text-right">จัดการ</th>
@@ -586,28 +552,13 @@ export async function renderEmployees(container, { user, navigate }) {
                       <tr class="${emp.isActive ? '' : 'bg-slate-50/70 opacity-75'}">
                         <td>
                           <div class="flex flex-wrap items-center gap-1.5">
-                            ${
-                              emp.employeeCode
-                                ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">${escapeHtml(emp.employeeCode)}</span>`
-                                : ''
-                            }
                             <span class="font-semibold text-slate-900">${escapeHtml(emp.fullName)}</span>
-                            ${
-                              emp.nickname
-                                ? `<span class="text-xs text-slate-500">(${escapeHtml(emp.nickname)})</span>`
-                                : ''
-                            }
                             ${
                               isSelf
                                 ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">บัญชีของคุณ</span>`
                                 : ''
                             }
                           </div>
-                          ${
-                            emp.position || emp.note
-                              ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml([emp.position, emp.note].filter(Boolean).join(' • '))}</div>`
-                              : ''
-                          }
                         </td>
                         <td class="whitespace-nowrap">
                           <div class="inline-flex items-center gap-1.5">
@@ -627,7 +578,6 @@ export async function renderEmployees(container, { user, navigate }) {
                             }
                           </div>
                         </td>
-                        <td class="text-xs tabular-nums whitespace-nowrap text-slate-700">${escapeHtml(emp.phone || '-')}</td>
                         <td class="text-xs tabular-nums whitespace-nowrap text-slate-500">
                           ${emp.lastLoginAt ? fmtDate(emp.lastLoginAt, true) : '<span class="text-slate-400">ยังไม่เคยเข้าใช้งาน</span>'}
                         </td>
@@ -659,7 +609,7 @@ export async function renderEmployees(container, { user, navigate }) {
                     `;
                   })
                   .join('')
-              : `<tr><td colspan="7" class="text-center py-10 text-slate-400">ไม่พบข้อมูลพนักงานตามเงื่อนไขที่เลือก</td></tr>`
+              : `<tr><td colspan="6" class="text-center py-10 text-slate-400">ไม่พบข้อมูลพนักงานตามเงื่อนไขที่เลือก</td></tr>`
           }
         </tbody>
       </table>

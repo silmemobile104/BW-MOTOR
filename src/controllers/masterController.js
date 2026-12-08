@@ -29,14 +29,7 @@ async function listUsers(req, res, next) {
 
     if (search && String(search).trim()) {
       const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [
-        { username: rx },
-        { fullName: rx },
-        { nickname: rx },
-        { employeeCode: rx },
-        { phone: rx },
-        { position: rx },
-      ];
+      filter.$or = [{ username: rx }, { fullName: rx }];
     }
 
     const [users, allUsers] = await Promise.all([
@@ -62,22 +55,10 @@ async function listUsers(req, res, next) {
 
 async function createUser(req, res, next) {
   try {
-    const {
-      employeeCode = '',
-      username = '',
-      password = '',
-      fullName = '',
-      nickname = '',
-      phone = '',
-      position = '',
-      role,
-      isActive = true,
-      note = '',
-    } = req.body;
+    const { username = '', password = '', fullName = '', role, isActive = true } = req.body;
 
     const cleanUsername = String(username).trim().toLowerCase();
     const cleanFullName = String(fullName).trim();
-    const cleanEmpCode = String(employeeCode || '').trim().toUpperCase();
 
     if (!USERNAME_RX.test(cleanUsername)) {
       throw createError(
@@ -100,25 +81,13 @@ async function createUser(req, res, next) {
       throw createError(409, `ชื่อผู้ใช้ "${cleanUsername}" มีอยู่ในระบบแล้ว กรุณาใช้ชื่ออื่น`);
     }
 
-    if (cleanEmpCode) {
-      const dupCode = await User.findOne({ employeeCode: cleanEmpCode }).select('_id').lean();
-      if (dupCode) {
-        throw createError(409, `รหัสพนักงาน "${cleanEmpCode}" ซ้ำกับพนักงานคนอื่นในระบบ`);
-      }
-    }
-
     const passwordHash = await bcrypt.hash(String(password), 10);
     const user = await User.create({
-      employeeCode: cleanEmpCode,
       username: cleanUsername,
       passwordHash,
       fullName: cleanFullName,
-      nickname: String(nickname || '').trim(),
-      phone: String(phone || '').trim(),
-      position: String(position || '').trim(),
       role,
       isActive: Boolean(isActive),
-      note: String(note || '').trim(),
     });
 
     await logAudit({
@@ -126,15 +95,11 @@ async function createUser(req, res, next) {
       action: 'CREATE_USER',
       entity: 'User',
       entityId: user._id,
-      docNo: user.employeeCode || user.username,
+      docNo: user.username,
       note: `สร้างบัญชีพนักงานใหม่: ${user.fullName} (@${user.username})`,
       after: {
-        employeeCode: user.employeeCode,
         username: user.username,
         fullName: user.fullName,
-        nickname: user.nickname,
-        phone: user.phone,
-        position: user.position,
         role: user.role,
         isActive: user.isActive,
       },
@@ -152,17 +117,7 @@ async function createUser(req, res, next) {
 
 async function updateUser(req, res, next) {
   try {
-    const {
-      employeeCode,
-      fullName,
-      nickname,
-      phone,
-      position,
-      role,
-      isActive,
-      note,
-      newPassword,
-    } = req.body;
+    const { fullName, role, isActive, newPassword } = req.body;
 
     const user = await User.findById(req.params.id);
     if (!user) throw createError(404, 'ไม่พบบัญชีพนักงาน');
@@ -204,31 +159,10 @@ async function updateUser(req, res, next) {
       throw createError(400, 'รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
     }
 
-    if (employeeCode !== undefined) {
-      const cleanEmpCode = String(employeeCode || '').trim().toUpperCase();
-      if (cleanEmpCode && cleanEmpCode !== user.employeeCode) {
-        const dupCode = await User.findOne({
-          _id: { $ne: user._id },
-          employeeCode: cleanEmpCode,
-        })
-          .select('_id')
-          .lean();
-        if (dupCode) {
-          throw createError(409, `รหัสพนักงาน "${cleanEmpCode}" ซ้ำกับพนักงานคนอื่นในระบบ`);
-        }
-      }
-      user.employeeCode = cleanEmpCode;
-    }
-
     const before = {
-      employeeCode: user.employeeCode,
       fullName: user.fullName,
-      nickname: user.nickname,
-      phone: user.phone,
-      position: user.position,
       role: user.role,
       isActive: user.isActive,
-      note: user.note,
     };
 
     if (fullName !== undefined) {
@@ -236,12 +170,8 @@ async function updateUser(req, res, next) {
       if (!cleanName) throw createError(400, 'กรุณาระบุชื่อ-นามสกุลพนักงาน');
       user.fullName = cleanName;
     }
-    if (nickname !== undefined) user.nickname = String(nickname || '').trim();
-    if (phone !== undefined) user.phone = String(phone || '').trim();
-    if (position !== undefined) user.position = String(position || '').trim();
     if (role !== undefined) user.role = role;
     if (isActive !== undefined) user.isActive = Boolean(isActive);
-    if (note !== undefined) user.note = String(note || '').trim();
 
     let passwordReset = false;
     if (newPassword !== undefined && String(newPassword).length >= 6) {
@@ -253,25 +183,21 @@ async function updateUser(req, res, next) {
 
     await logAudit({
       user: req.user,
-      action: passwordReset && fullName === undefined && role === undefined && isActive === undefined
-        ? 'RESET_USER_PASSWORD'
-        : 'UPDATE_USER',
+      action:
+        passwordReset && fullName === undefined && role === undefined && isActive === undefined
+          ? 'RESET_USER_PASSWORD'
+          : 'UPDATE_USER',
       entity: 'User',
       entityId: user._id,
-      docNo: user.employeeCode || user.username,
+      docNo: user.username,
       note: passwordReset
         ? `รีเซ็ตรหัสผ่านบัญชีพนักงาน: ${user.fullName} (@${user.username})`
         : `แก้ไขข้อมูลพนักงาน: ${user.fullName} (@${user.username})`,
       before,
       after: {
-        employeeCode: user.employeeCode,
         fullName: user.fullName,
-        nickname: user.nickname,
-        phone: user.phone,
-        position: user.position,
         role: user.role,
         isActive: user.isActive,
-        note: user.note,
         ...(passwordReset ? { passwordReset: true } : {}),
       },
     });
