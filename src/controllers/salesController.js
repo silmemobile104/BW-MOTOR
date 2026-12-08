@@ -14,6 +14,7 @@ const { calculateFinance, calculateVAT, round2 } = require('../utils/finance');
 const { sanitizeForRole } = require('../utils/sanitize');
 const { refreshDealCostingSnapshot } = require('../services/costingService');
 const { logAudit } = require('../utils/audit');
+const { hasAnyMenuPermission } = require('../services/permissionService');
 const { createError } = require('../middlewares/errorHandler');
 
 async function listDeals(req, res, next) {
@@ -510,6 +511,201 @@ async function addDealPayment(req, res, next) {
   }
 }
 
+async function recheckSettlementAfterPaymentChange(deal) {
+  if (deal.settlementStatus !== 'PAYMENT_VERIFIED') return false;
+
+  const bundledTotal = (deal.bundledAccessories || []).reduce(
+    (s, a) => s + Number(a.qty) * Number(a.unitPrice),
+    0
+  );
+  const netTotal = round2(deal.vehiclePrice + bundledTotal - (deal.discountAmount || 0));
+  const requiredCustomerPay =
+    deal.saleType === 'CASH'
+      ? Math.max(0, round2(netTotal - (deal.tradeInValue || 0)))
+      : Math.max(0, Number(deal.financeInfo?.downPayment || 0));
+
+  const totalCustomerPaid = (deal.payments || [])
+    .filter((p) => p.type !== 'FINANCE_PAYOUT')
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+
+  if (totalCustomerPaid + 0.01 < requiredCustomerPay) {
+    deal.settlementStatus = 'PENDING';
+    deal.verifiedBy = undefined;
+    deal.verifiedAt = undefined;
+
+    const vehicle = await Vehicle.findById(deal.vehicleId);
+    if (vehicle && vehicle.status === 'READY_FOR_DELIVERY') {
+      vehicle.status =
+        deal.saleType === 'FINANCE' && deal.financeInfo?.financeStatus === 'APPROVED'
+          ? 'FINANCE_APPROVED'
+          : 'RESERVED';
+      await vehicle.save();
+    }
+    return true;
+  }
+
+  return false;
+}
+
+async function updateDealPayment(req, res, next) {
+  try {
+    const deal = await SalesDeal.findById(req.params.id);
+    if (!deal) throw createError(404, 'ไม่พบรายการขาย');
+    if (deal.status === 'CANCELLED') {
+      throw createError(400, 'ไม่สามารถแก้ไขรายการรับเงินของใบขายที่ยกเลิกแล้วได้');
+    }
+    if (deal.status === 'COMPLETED') {
+      throw createError(400, 'ไม่สามารถแก้ไขรายการรับเงินของใบขายที่ส่งมอบรถไปแล้วได้');
+    }
+
+    const canAccVerify =
+      ['ACCOUNTING', 'MANAGEMENT'].includes(req.user.role) ||
+      (await hasAnyMenuPermission(req.user.role, ['accounting']));
+
+    if (deal.settlementStatus === 'PAYMENT_VERIFIED' && !canAccVerify) {
+      throw createError(
+        403,
+        'ใบขายนี้ผ่านการยืนยันรับเงินจากฝ่ายบัญชีแล้ว เฉพาะฝ่ายบัญชีหรือฝ่ายบริหารเท่านั้นที่สามารถแก้ไขได้'
+      );
+    }
+
+    const payment = deal.payments.id(req.params.paymentId);
+    if (!payment) throw createError(404, 'ไม่พบรายการรับเงินที่ต้องการแก้ไข');
+
+    const { type, amount, method, paidAt, slipFileId, referenceNo, note, verifyNow } = req.body;
+    const before = {
+      type: payment.type,
+      amount: payment.amount,
+      method: payment.method,
+      referenceNo: payment.referenceNo,
+      slipFileId: payment.slipFileId,
+      note: payment.note,
+    };
+
+    if (amount !== undefined) {
+      const amt = Number(amount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        throw createError(400, 'กรุณาระบุยอดเงินรับชำระมากกว่า 0 บาท');
+      }
+      payment.amount = amt;
+    }
+    if (type !== undefined) payment.type = type;
+    if (method !== undefined) payment.method = method;
+    if (paidAt) payment.paidAt = new Date(paidAt);
+    if (referenceNo !== undefined) payment.referenceNo = String(referenceNo || '').trim();
+    if (note !== undefined) payment.note = String(note || '').trim();
+    if (slipFileId !== undefined) payment.slipFileId = String(slipFileId || '').trim();
+
+    if (canAccVerify) {
+      if (verifyNow || payment.verifiedBy) {
+        payment.verifiedBy = req.user._id;
+        payment.verifiedAt = new Date();
+      }
+    } else {
+      payment.verifiedBy = undefined;
+      payment.verifiedAt = undefined;
+    }
+
+    const revertedSettlement = await recheckSettlementAfterPaymentChange(deal);
+    await deal.save();
+
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE_DEAL_PAYMENT',
+      entity: 'SalesDeal',
+      entityId: deal._id,
+      docNo: deal.docNo,
+      note: revertedSettlement
+        ? 'แก้ไขรายการรับเงิน และปรับสถานะยืนยันรับเงินกลับเป็นรอดำเนินการเนื่องจากยอดรวมไม่ครบ'
+        : 'แก้ไขรายการรับเงินในใบที่ 3',
+      before,
+      after: {
+        type: payment.type,
+        amount: payment.amount,
+        method: payment.method,
+        referenceNo: payment.referenceNo,
+        slipFileId: payment.slipFileId,
+        note: payment.note,
+        revertedSettlement,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: revertedSettlement
+        ? 'แก้ไขรายการรับเงินแล้ว (ยอดรวมต่ำกว่าที่ต้องชำระ ระบบปรับสถานะบัญชีกลับเป็นรอดำเนินการอัตโนมัติ)'
+        : 'แก้ไขรายการรับเงินเรียบร้อยแล้ว',
+      data: sanitizeForRole(deal.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function deleteDealPayment(req, res, next) {
+  try {
+    const deal = await SalesDeal.findById(req.params.id);
+    if (!deal) throw createError(404, 'ไม่พบรายการขาย');
+    if (deal.status === 'CANCELLED') {
+      throw createError(400, 'ไม่สามารถลบรายการรับเงินของใบขายที่ยกเลิกแล้วได้');
+    }
+    if (deal.status === 'COMPLETED') {
+      throw createError(400, 'ไม่สามารถลบรายการรับเงินของใบขายที่ส่งมอบรถไปแล้วได้');
+    }
+
+    const canAccVerify =
+      ['ACCOUNTING', 'MANAGEMENT'].includes(req.user.role) ||
+      (await hasAnyMenuPermission(req.user.role, ['accounting']));
+
+    if (deal.settlementStatus === 'PAYMENT_VERIFIED' && !canAccVerify) {
+      throw createError(
+        403,
+        'ใบขายนี้ผ่านการยืนยันรับเงินจากฝ่ายบัญชีแล้ว เฉพาะฝ่ายบัญชีหรือฝ่ายบริหารเท่านั้นที่สามารถลบได้'
+      );
+    }
+
+    const payment = deal.payments.id(req.params.paymentId);
+    if (!payment) throw createError(404, 'ไม่พบรายการรับเงินที่ต้องการลบ');
+
+    const before = {
+      type: payment.type,
+      amount: payment.amount,
+      method: payment.method,
+      referenceNo: payment.referenceNo,
+      slipFileId: payment.slipFileId,
+      note: payment.note,
+    };
+
+    payment.deleteOne();
+
+    const revertedSettlement = await recheckSettlementAfterPaymentChange(deal);
+    await deal.save();
+
+    await logAudit({
+      user: req.user,
+      action: 'DELETE_DEAL_PAYMENT',
+      entity: 'SalesDeal',
+      entityId: deal._id,
+      docNo: deal.docNo,
+      note: revertedSettlement
+        ? 'ลบรายการรับเงิน และปรับสถานะยืนยันรับเงินกลับเป็นรอดำเนินการเนื่องจากยอดรวมไม่ครบ'
+        : 'ลบรายการรับเงินในใบที่ 3',
+      before,
+      after: { deleted: true, revertedSettlement },
+    });
+
+    res.json({
+      success: true,
+      message: revertedSettlement
+        ? 'ลบรายการรับเงินแล้ว (ยอดรวมต่ำกว่าที่ต้องชำระ ระบบปรับสถานะบัญชีกลับเป็นรอดำเนินการอัตโนมัติ)'
+        : 'ลบรายการรับเงินเรียบร้อยแล้ว',
+      data: sanitizeForRole(deal.toObject(), req.user.role),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /**
  * Doc 3 Accounting Verification (ACCOUNTING / MANAGEMENT)
  * Marks settlementStatus = 'PAYMENT_VERIFIED' to unlock Delivery (Hard Lock #3)
@@ -791,6 +987,8 @@ module.exports = {
   createDeal,
   updateFinanceStatus,
   addDealPayment,
+  updateDealPayment,
+  deleteDealPayment,
   verifySettlement,
   cancelDeal,
   createPosSale,

@@ -541,6 +541,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
     const accSum = (d.bundledAccessories || []).reduce((s, a) => s + a.qty * a.unitPrice, 0);
     const netTotal = d.vehiclePrice + accSum - (d.discountAmount || 0);
     const totalPaid = (d.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0);
+    const canManagePayments = d.status === 'ACTIVE' && (d.settlementStatus !== 'PAYMENT_VERIFIED' || canVerifyAcc);
 
     const { overlay, close } = openModal({
       title: `รายละเอียดใบขาย & การรับเงิน (ใบที่ 3) — ${d.docNo}`,
@@ -611,7 +612,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
             </div>
             <div class="p-3 space-y-3">
               <table class="data-table">
-                <thead><tr><th>วันที่</th><th>ประเภท</th><th>ช่องทาง</th><th>เลขอ้างอิง/สลิป</th><th class="text-right">จำนวนเงิน</th><th>ตรวจรับเงิน</th></tr></thead>
+                <thead><tr><th>วันที่</th><th>ประเภท</th><th>ช่องทาง</th><th>เลขอ้างอิง/สลิป</th><th class="text-right">จำนวนเงิน</th><th>ตรวจรับเงิน</th>${canManagePayments ? '<th class="text-right">จัดการ</th>' : ''}</tr></thead>
                 <tbody>
                   ${
                     (d.payments || []).length
@@ -619,20 +620,33 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
                           .map(
                             (p) => `
                     <tr>
-                      <td class="text-xs">${fmtDate(p.paidAt, true)}</td>
-                      <td class="text-xs font-semibold">${escapeHtml(PAYMENT_TYPE_LABELS[p.type] || p.type)}</td>
-                      <td class="text-xs">${escapeHtml(PAYMENT_METHOD_LABELS[p.method] || p.method)}</td>
+                      <td class="text-xs whitespace-nowrap">${fmtDate(p.paidAt, true)}</td>
+                      <td class="text-xs font-semibold whitespace-nowrap">${escapeHtml(PAYMENT_TYPE_LABELS[p.type] || p.type)}</td>
+                      <td class="text-xs whitespace-nowrap">${escapeHtml(PAYMENT_METHOD_LABELS[p.method] || p.method)}</td>
                       <td class="text-xs">
-                        ${escapeHtml(p.referenceNo || '-')}
-                        ${p.slipFileId ? `<a href="/api/files/${escapeHtml(p.slipFileId)}" target="_blank" class="ml-1 text-[#1D4ED8] underline">ดูสลิป</a>` : ''}
+                        <div>
+                          ${escapeHtml(p.referenceNo || '-')}
+                          ${p.slipFileId ? `<a href="/api/files/${escapeHtml(p.slipFileId)}" target="_blank" class="ml-1 text-[#1D4ED8] underline">ดูสลิป</a>` : ''}
+                        </div>
+                        ${p.note ? `<div class="text-[11px] text-slate-400">${escapeHtml(p.note)}</div>` : ''}
                       </td>
-                      <td class="text-right tabular-nums font-semibold">฿${fmtMoney(p.amount)}</td>
-                      <td class="text-xs">${p.verifiedBy ? `<span class="text-emerald-700 font-semibold">ตรวจแล้ว (${escapeHtml(p.verifiedBy.fullName)})</span>` : '<span class="text-amber-600">รอบัญชีตรวจ</span>'}</td>
+                      <td class="text-right tabular-nums font-semibold whitespace-nowrap">฿${fmtMoney(p.amount)}</td>
+                      <td class="text-xs whitespace-nowrap">${p.verifiedBy ? `<span class="text-emerald-700 font-semibold">ตรวจแล้ว (${escapeHtml(p.verifiedBy.fullName)})</span>` : '<span class="text-amber-600">รอบัญชีตรวจ</span>'}</td>
+                      ${
+                        canManagePayments
+                          ? `<td class="text-right whitespace-nowrap">
+                              <div class="inline-flex items-center gap-1">
+                                <button type="button" data-edit-pay="${p._id}" class="btn-secondary btn-sm">แก้ไข</button>
+                                <button type="button" data-del-pay="${p._id}" class="btn-secondary btn-sm text-rose-700 hover:bg-rose-50">ลบ</button>
+                              </div>
+                            </td>`
+                          : ''
+                      }
                     </tr>
                   `
                           )
                           .join('')
-                      : '<tr><td colspan="6" class="text-center py-4 text-slate-400">ยังไม่มีรายการรับเงิน</td></tr>'
+                      : `<tr><td colspan="${canManagePayments ? 7 : 6}" class="text-center py-4 text-slate-400">ยังไม่มีรายการรับเงิน</td></tr>`
                   }
                 </tbody>
               </table>
@@ -738,6 +752,136 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
       } catch (err) {
         toast(err.message, 'error');
       }
+    });
+
+    function openEditPaymentModal(p) {
+      openModal({
+        title: `แก้ไขรายการรับเงิน — ${d.docNo}`,
+        subtitle: `บันทึกเดิมเมื่อ ${fmtDate(p.paidAt, true)}`,
+        size: 'md',
+        bodyHtml: `
+          <form id="edit-pay-form" class="space-y-3 text-sm">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="form-label">ประเภทรายการ *</label>
+                <select name="type" class="input-field">
+                  <option value="BOOKING" ${p.type === 'BOOKING' ? 'selected' : ''}>เงินจอง (BOOKING)</option>
+                  <option value="DOWN" ${p.type === 'DOWN' ? 'selected' : ''}>เงินดาวน์ (DOWN)</option>
+                  <option value="CASH" ${p.type === 'CASH' ? 'selected' : ''}>ชำระเงินสด (CASH)</option>
+                  <option value="FINANCE_PAYOUT" ${p.type === 'FINANCE_PAYOUT' ? 'selected' : ''}>ยอดโอนจากไฟแนนซ์ (FINANCE_PAYOUT)</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label">จำนวนเงิน (บาท) *</label>
+                <input type="number" name="amount" min="1" step="any" required value="${Number(p.amount || 0)}" class="input-field tabular-nums font-semibold" />
+              </div>
+              <div>
+                <label class="form-label">ช่องทางชำระเงิน *</label>
+                <select name="method" class="input-field">
+                  <option value="TRANSFER" ${p.method === 'TRANSFER' ? 'selected' : ''}>โอนธนาคาร</option>
+                  <option value="QR" ${p.method === 'QR' ? 'selected' : ''}>QR</option>
+                  <option value="CASH" ${p.method === 'CASH' ? 'selected' : ''}>เงินสด</option>
+                  <option value="CARD" ${p.method === 'CARD' ? 'selected' : ''}>บัตรเครดิต</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label">เลขอ้างอิง</label>
+                <input name="referenceNo" value="${escapeHtml(p.referenceNo || '')}" class="input-field" placeholder="Ref..." />
+              </div>
+            </div>
+            <div>
+              <label class="form-label">หมายเหตุ</label>
+              <input name="note" value="${escapeHtml(p.note || '')}" class="input-field" placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)" />
+            </div>
+            <div class="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span class="font-semibold text-slate-700">สลิปรับเงิน</span>
+                ${
+                  p.slipFileId
+                    ? `<div class="flex items-center gap-3">
+                        <a href="/api/files/${escapeHtml(p.slipFileId)}" target="_blank" class="text-[#1D4ED8] underline font-semibold">ดูสลิปเดิม</a>
+                        <label class="inline-flex items-center gap-1 text-rose-700 cursor-pointer">
+                          <input type="checkbox" id="ep-clear-slip" class="rounded border-rose-300" />
+                          ลบสลิปเดิม
+                        </label>
+                      </div>`
+                    : `<span class="text-slate-400">ยังไม่มีสลิปแนบ</span>`
+                }
+              </div>
+              <input type="file" id="ep-slip-file" accept="image/*,application/pdf" class="input-field text-xs py-1.5" />
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" data-close-modal class="btn-secondary">ยกเลิก</button>
+          <button type="submit" form="edit-pay-form" class="btn-primary">บันทึกการแก้ไข</button>
+        `,
+        onMount(epOv, closeEdit) {
+          epOv.querySelector('#edit-pay-form').addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(ev.target);
+            const slipInput = epOv.querySelector('#ep-slip-file');
+            const clearSlip = epOv.querySelector('#ep-clear-slip')?.checked || false;
+            let nextSlipFileId = clearSlip ? '' : p.slipFileId || '';
+            try {
+              if (slipInput.files.length) {
+                const up = await api.upload(slipInput.files, 'ACCOUNTING', d.docNo, 'สลิปรับเงิน', 'สลิปรับเงิน');
+                nextSlipFileId = up.data[0]?.fileId || nextSlipFileId;
+              }
+              const r = await api.put(`/api/sales/${d._id}/payments/${p._id}`, {
+                type: fd.get('type'),
+                amount: Number(fd.get('amount')),
+                method: fd.get('method'),
+                referenceNo: fd.get('referenceNo') || '',
+                note: fd.get('note') || '',
+                slipFileId: nextSlipFileId,
+                verifyNow: canVerifyAcc,
+              });
+              toast(r.message);
+              closeEdit();
+              close();
+              load();
+              openDealDetailModal(d._id);
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        },
+      });
+    }
+
+    overlay.querySelectorAll('[data-edit-pay]').forEach((btn) => {
+      btn.onclick = () => {
+        const pay = (d.payments || []).find((x) => x._id === btn.dataset.editPay);
+        if (pay) openEditPaymentModal(pay);
+      };
+    });
+
+    overlay.querySelectorAll('[data-del-pay]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pay = (d.payments || []).find((x) => x._id === btn.dataset.delPay);
+        if (!pay) return;
+        const ok = await confirmDialog({
+          title: 'ยืนยันลบรายการรับเงิน',
+          message: `ต้องการลบรายการ "${PAYMENT_TYPE_LABELS[pay.type] || pay.type}" จำนวน ฿${fmtMoney(pay.amount)} (${PAYMENT_METHOD_LABELS[pay.method] || pay.method}) ออกจากใบขาย ${d.docNo} ใช่หรือไม่?${
+            d.settlementStatus === 'PAYMENT_VERIFIED'
+              ? '\n\nหมายเหตุ: หากยอดรวมหลังลบต่ำกว่ายอดที่ลูกค้าต้องชำระ สถานะยืนยันรับเงินจะถูกปรับกลับเป็นรอดำเนินการโดยอัตโนมัติ'
+              : ''
+          }`,
+          confirmText: 'ยืนยันลบรายการ',
+          tone: 'rose',
+        });
+        if (!ok) return;
+        try {
+          const r = await api.delete(`/api/sales/${d._id}/payments/${pay._id}`);
+          toast(r.message, 'warning');
+          close();
+          load();
+          openDealDetailModal(d._id);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
     });
 
     overlay.querySelector('#dl-verify-btn')?.addEventListener('click', async () => {

@@ -196,6 +196,8 @@ router.get(
 router.post('/sales', authorizeMenus('sales'), salesCtrl.createDeal);
 router.put('/sales/:id/finance', authorizeMenus('sales', 'accounting'), salesCtrl.updateFinanceStatus);
 router.post('/sales/:id/payments', authorizeMenus('sales', 'accounting'), salesCtrl.addDealPayment);
+router.put('/sales/:id/payments/:paymentId', authorizeMenus('sales', 'accounting'), salesCtrl.updateDealPayment);
+router.delete('/sales/:id/payments/:paymentId', authorizeMenus('sales', 'accounting'), salesCtrl.deleteDealPayment);
 router.put('/sales/:id/verify-settlement', authorizeMenus('accounting'), salesCtrl.verifySettlement);
 router.put('/sales/:id/cancel', authorizeMenus('sales'), salesCtrl.cancelDeal);
 
