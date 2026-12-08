@@ -17,15 +17,6 @@ import {
 const ROLE_ORDER = ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING'];
 const COST_RESTRICTED = new Set(['INSPECTION', 'INVENTORY', 'SALES']);
 
-const ROLE_DESCRIPTIONS = {
-  MANAGEMENT: 'เข้าถึงทุกโมดูล, ศูนย์อนุมัติ, จัดการพนักงาน, จัดการสิทธิ์เมนู และดูต้นทุน/กำไรทั้งหมด',
-  PURCHASING: 'จัดการคู่ค้า, เปิดใบประเมินรับซื้อมือ 2 (ใบที่ 1), สั่งซื้อรถใหม่/อะไหล่ (PO) และดูต้นทุนซื้อ',
-  INSPECTION: 'ตรวจสภาพรถมือ 2 (ใบที่ 1), เตรียมรถ/PDI/QC (ใบที่ 2), QC ศูนย์บริการ (ซ่อนต้นทุนและกำไร)',
-  INVENTORY: 'ดูแลคลังรถ VIN, คลังอะไหล่ 3 คลัง, รับของเข้า PO, เบิกอะไหล่และขอปรับสต็อก (ซ่อนต้นทุนและกำไร)',
-  SALES: 'งานขาย/จองรถ/คำนวณไฟแนนซ์ (ใบที่ 3), ขายหน้าร้าน POS, ส่งมอบรถ (ใบที่ 4), เปิดใบงานซ่อม (ซ่อนต้นทุนและกำไร)',
-  ACCOUNTING: 'ยืนยันรับเงินใบที่ 3, ใบกำกับภาษี VAT 7%, ใบสำคัญจ่าย PV, ลูกหนี้ไฟแนนซ์/เคลม และดูต้นทุน/กำไรรายคัน',
-};
-
 const ROLE_BADGE_STYLES = {
   MANAGEMENT: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   PURCHASING: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -34,19 +25,6 @@ const ROLE_BADGE_STYLES = {
   SALES: 'bg-blue-50 text-[#1D4ED8] border-blue-200',
   ACCOUNTING: 'bg-purple-50 text-purple-700 border-purple-200',
 };
-
-function generateReadablePassword(length = 8) {
-  const letters = 'abcdefghjkmnpqrstuvwxyz';
-  const digits = '23456789';
-  let out = 'bw';
-  for (let i = 0; i < length - 4; i++) {
-    out += digits[Math.floor(Math.random() * digits.length)];
-  }
-  for (let i = 0; i < 2; i++) {
-    out += letters[Math.floor(Math.random() * letters.length)];
-  }
-  return out;
-}
 
 async function copyText(text, successMsg = 'คัดลอกข้อความเรียบร้อยแล้ว') {
   try {
@@ -221,8 +199,8 @@ export async function renderEmployees(container, { user, navigate }) {
             <input name="fullName" required value="${escapeHtml(emp?.fullName || '')}" placeholder="เช่น นายสมชาย ใจดี" class="input-field" />
           </div>
 
-          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <label class="form-label mb-0">สิทธิ์ฝ่าย (Role) *</label>
+          <div>
+            <label class="form-label">สิทธิ์ฝ่าย (Role) *</label>
             <select id="emp-form-role" name="role" ${isSelf ? 'disabled' : ''} class="input-field ${isSelf ? 'bg-slate-100 cursor-not-allowed' : ''}">
               ${availableRoles
                 .map(
@@ -232,12 +210,9 @@ export async function renderEmployees(container, { user, navigate }) {
                 .join('')}
             </select>
             ${isSelf ? `<input type="hidden" name="role" value="${escapeHtml(emp.role)}" />` : ''}
-            <div id="emp-role-desc" class="text-xs text-slate-600 leading-relaxed">
-              ${escapeHtml(ROLE_DESCRIPTIONS[selectedRole] || '')}
-            </div>
             ${
               isSelf
-                ? `<div class="text-[11px] text-amber-700 font-medium">ไม่สามารถเปลี่ยนสิทธิ์ฝ่ายของบัญชีตนเองได้</div>`
+                ? `<div class="text-[11px] text-amber-700 font-medium mt-1">ไม่สามารถเปลี่ยนสิทธิ์ฝ่ายของบัญชีตนเองได้</div>`
                 : ''
             }
           </div>
@@ -245,21 +220,13 @@ export async function renderEmployees(container, { user, navigate }) {
           ${
             !isEdit
               ? `
-            <div class="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-800">กำหนดรหัสผ่านสำหรับเข้าสู่ระบบ</span>
-                <button type="button" id="btn-gen-pw" class="text-xs font-semibold text-[#1D4ED8] hover:underline inline-flex items-center gap-1">
-                  <i data-lucide="wand-2" class="w-3.5 h-3.5"></i> สุ่มรหัสผ่านให้อัตโนมัติ
+            <div>
+              <label class="form-label">รหัสผ่าน (อย่างน้อย 6 ตัว) *</label>
+              <div class="relative">
+                <input id="emp-pw" type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="อย่างน้อย 6 ตัวอักษร" class="input-field pr-9 font-mono" />
+                <button type="button" data-toggle-pw="emp-pw" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                  <i data-lucide="eye" class="w-4 h-4"></i>
                 </button>
-              </div>
-              <div>
-                <label class="form-label">รหัสผ่าน (อย่างน้อย 6 ตัว) *</label>
-                <div class="relative">
-                  <input id="emp-pw" type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="อย่างน้อย 6 ตัวอักษร" class="input-field pr-9 font-mono" />
-                  <button type="button" data-toggle-pw="emp-pw" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
-                    <i data-lucide="eye" class="w-4 h-4"></i>
-                  </button>
-                </div>
               </div>
             </div>
           `
@@ -286,12 +253,6 @@ export async function renderEmployees(container, { user, navigate }) {
       `,
       onMount(ov, close) {
         const form = ov.querySelector('#emp-form');
-        const roleSelect = ov.querySelector('#emp-form-role');
-        const roleDesc = ov.querySelector('#emp-role-desc');
-
-        roleSelect?.addEventListener('change', (e) => {
-          roleDesc.textContent = ROLE_DESCRIPTIONS[e.target.value] || '';
-        });
 
         const usernameInput = form.querySelector('input[name="username"]');
         if (usernameInput && !isEdit) {
@@ -300,14 +261,6 @@ export async function renderEmployees(container, { user, navigate }) {
             if (usernameInput.value !== clean) usernameInput.value = clean;
           });
         }
-
-        ov.querySelector('#btn-gen-pw')?.addEventListener('click', () => {
-          const pw = generateReadablePassword(8);
-          const pwEl = ov.querySelector('#emp-pw');
-          pwEl.type = 'text';
-          pwEl.value = pw;
-          toast('สุ่มรหัสผ่านเรียบร้อยแล้ว', 'info');
-        });
 
         ov.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
           btn.onclick = () => {
@@ -370,12 +323,6 @@ export async function renderEmployees(container, { user, navigate }) {
       size: 'sm',
       bodyHtml: `
         <form id="reset-pw-form" class="space-y-3 text-sm">
-          <div class="flex items-center justify-between">
-            <span class="text-xs text-slate-600">กำหนดรหัสผ่านใหม่ให้พนักงานเข้าใช้งาน</span>
-            <button type="button" id="btn-gen-reset-pw" class="text-xs font-semibold text-[#1D4ED8] hover:underline inline-flex items-center gap-1">
-              <i data-lucide="wand-2" class="w-3.5 h-3.5"></i> สุ่มรหัส
-            </button>
-          </div>
           <div>
             <label class="form-label">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว) *</label>
             <div class="relative">
@@ -395,12 +342,6 @@ export async function renderEmployees(container, { user, navigate }) {
       `,
       onMount(ov, close) {
         const pw1 = ov.querySelector('#reset-pw-1');
-
-        ov.querySelector('#btn-gen-reset-pw')?.addEventListener('click', () => {
-          const pw = generateReadablePassword(8);
-          pw1.type = 'text';
-          pw1.value = pw;
-        });
 
         ov.querySelector('#btn-toggle-reset-pw')?.addEventListener('click', () => {
           pw1.type = pw1.type === 'password' ? 'text' : 'password';
