@@ -4,6 +4,18 @@ import { toast, openModal, refreshIcons } from './ui.js';
 
 export const DEFAULT_SMARTCARD_AGENT_URL = 'http://localhost:3001';
 
+export const REFERRAL_SOURCES = [
+  'พนักงานแนะนำ',
+  'TIKTOK',
+  'FACEBOOK',
+  'INSTAGRAMS',
+  'คนรู้จักแนะนำ',
+  'เคยซื้อแล้ว',
+  'อื่นๆ',
+];
+
+const REFERRAL_DETAIL_SOURCES = new Set(['พนักงานแนะนำ', 'คนรู้จักแนะนำ', 'อื่นๆ']);
+
 export function getSmartCardAgentUrl() {
   try {
     const custom = localStorage.getItem('bw_smartcard_url');
@@ -239,6 +251,20 @@ export function openCustomerFormModal({ customer = null, onSaved = null, onSelec
               <label class="form-label">ชื่อ-นามสกุลภาษาอังกฤษ (จากบัตร)</label>
               <input name="fullNameEn" value="${escapeHtml(customer?.fullNameEn || '')}" class="input-field" placeholder="Somchai Jaidee" />
             </div>
+            <div>
+              <label class="form-label">รู้จักร้านจากช่องทางไหน</label>
+              <select id="sc-referral-source" name="referralSource" class="input-field">
+                <option value="" ${!customer?.referralSource ? 'selected' : ''}>-- เลือกช่องทางที่รู้จัก --</option>
+                ${REFERRAL_SOURCES.map(
+                  (src) =>
+                    `<option value="${escapeHtml(src)}" ${customer?.referralSource === src ? 'selected' : ''}>${escapeHtml(src)}</option>`
+                ).join('')}
+              </select>
+            </div>
+            <div id="sc-referral-note-wrap" class="${REFERRAL_DETAIL_SOURCES.has(customer?.referralSource) ? '' : 'hidden'}">
+              <label class="form-label">รายละเอียดผู้แนะนำ / ช่องทางเพิ่มเติม</label>
+              <input name="referralNote" value="${escapeHtml(customer?.referralNote || '')}" class="input-field" placeholder="เช่น ชื่อพนักงาน, ชื่อเพื่อน หรือระบุช่องทางอื่น..." />
+            </div>
             <div class="sm:col-span-2">
               <label class="form-label">ที่อยู่ตามบัตรประชาชน / ที่อยู่จัดส่งเอกสาร</label>
               <textarea name="address" rows="2" class="input-field" placeholder="บ้านเลขที่ หมู่ ถนน ตำบล/แขวง อำเภอ/เขต จังหวัด">${escapeHtml(customer?.address || '')}</textarea>
@@ -295,6 +321,16 @@ export function openCustomerFormModal({ customer = null, onSaved = null, onSelec
       const dupText = ov.querySelector('#sc-dup-text');
       const dupActions = ov.querySelector('#sc-dup-actions');
       const saveBtn = ov.querySelector('#btn-save-cust-smart');
+      const refSel = ov.querySelector('#sc-referral-source');
+      const refNoteWrap = ov.querySelector('#sc-referral-note-wrap');
+
+      function syncReferralNoteVisibility() {
+        if (!refSel || !refNoteWrap) return;
+        const show = REFERRAL_DETAIL_SOURCES.has(refSel.value);
+        refNoteWrap.classList.toggle('hidden', !show);
+      }
+      refSel?.addEventListener('change', syncReferralNoteVisibility);
+      syncReferralNoteVisibility();
 
       function setField(name, value) {
         const el = form.querySelector(`[name="${name}"]`);
@@ -383,6 +419,13 @@ export function openCustomerFormModal({ customer = null, onSaved = null, onSelec
                   if (!form.querySelector('[name="note"]').value.trim() && matched.note) {
                     setField('note', matched.note);
                   }
+                  if (!form.querySelector('[name="referralSource"]').value && matched.referralSource) {
+                    setField('referralSource', matched.referralSource);
+                    syncReferralNoteVisibility();
+                  }
+                  if (!form.querySelector('[name="referralNote"]').value.trim() && matched.referralNote) {
+                    setField('referralNote', matched.referralNote);
+                  }
                   saveBtn.textContent = 'อัปเดตข้อมูลลูกค้าเดิม';
                   dupBox.classList.add('hidden');
                   toast(`สลับเป็นโหมดอัปเดตข้อมูลเดิมของ ${matched.fullName}`, 'info');
@@ -418,6 +461,10 @@ export function openCustomerFormModal({ customer = null, onSaved = null, onSelec
           idCardOrTaxId: String(fd.get('idCardOrTaxId') || '').trim(),
           phone: String(fd.get('phone') || '').trim(),
           address: String(fd.get('address') || '').trim(),
+          referralSource: String(fd.get('referralSource') || '').trim(),
+          referralNote: REFERRAL_DETAIL_SOURCES.has(String(fd.get('referralSource') || '').trim())
+            ? String(fd.get('referralNote') || '').trim()
+            : '',
           fullNameEn: String(fd.get('fullNameEn') || '').trim(),
           gender: fd.get('gender') || '',
           birthdate: String(fd.get('birthdate') || '').trim(),

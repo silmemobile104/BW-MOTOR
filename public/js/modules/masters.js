@@ -2,28 +2,19 @@ import { api } from '../api.js';
 import {
   escapeHtml,
   fmtMoney,
-  ROLE_LABELS,
   SUPPLIER_CATEGORY_LABELS,
-  statusBadge,
 } from '../utils/format.js';
 import { toast, openModal, bindLiveSearch, refreshIcons } from '../utils/ui.js';
-import {
-  openCustomerFormModal,
-  formatThaiBeDate,
-  isCardExpired,
-} from '../utils/smartcard.js';
 
 export async function renderMasters(container, { user, allowedMenus = [] }) {
   const isMgmt = user.role === 'MANAGEMENT';
   const canViewSuppliers = ['MANAGEMENT', 'PURCHASING', 'INVENTORY', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('masters') || allowedMenus.includes('purchasing');
   const canEditModels = ['MANAGEMENT', 'PURCHASING'].includes(user.role) || allowedMenus.includes('masters');
   const canEditFinances = ['MANAGEMENT', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('accounting');
-  const canEditCustomers = ['MANAGEMENT', 'SALES', 'ACCOUNTING', 'INSPECTION'].includes(user.role) || allowedMenus.includes('masters');
   const canEditSuppliers = ['MANAGEMENT', 'PURCHASING', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('masters');
-  let tab = user.role === 'SALES' ? 'customers' : user.role === 'PURCHASING' ? 'suppliers' : 'models';
+  let tab = user.role === 'PURCHASING' ? 'suppliers' : 'models';
   const modelFilter = { brand: '', search: '' };
   const supplierFilter = { category: '', search: '' };
-  let customerSearch = '';
   let currentRows = [];
   let reqSeq = 0;
 
@@ -65,13 +56,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
           }
         });
       },
-    });
-  }
-
-  function openCustomerModal(c = null) {
-    openCustomerFormModal({
-      customer: c,
-      onSaved: () => load(),
     });
   }
 
@@ -199,19 +183,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
           <div id="masters-data-box" class="overflow-x-auto"></div>
         </div>
       `;
-    } else if (tab === 'customers') {
-      tabContentShell = `
-        <div class="card overflow-hidden">
-          <div class="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-display text-sm font-semibold">ฐานข้อมูลลูกค้า (<span id="masters-count">0</span> ราย)</h3>
-            <div class="flex flex-wrap items-center gap-2">
-              <input id="c-search-input" type="search" value="${escapeHtml(customerSearch)}" placeholder="ค้นหาชื่อลูกค้า, เบอร์โทร, เลขบัตร..." class="input-field w-64 py-1.5 text-xs" />
-              ${canEditCustomers ? `<button id="btn-add-cust" class="btn-primary btn-sm"><i data-lucide="credit-card" class="w-3.5 h-3.5"></i> เพิ่มลูกค้า / อ่านบัตร</button>` : ''}
-            </div>
-          </div>
-          <div id="masters-data-box" class="overflow-x-auto"></div>
-        </div>
-      `;
     } else if (tab === 'suppliers' && canViewSuppliers) {
       tabContentShell = `
         <div class="card overflow-hidden">
@@ -238,7 +209,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
         <div class="inline-flex flex-wrap rounded-xl bg-white border border-slate-200 p-1 gap-1">
           <button type="button" data-mtab="models" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'models' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">รุ่นรถ</button>
           <button type="button" data-mtab="finances" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'finances' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ไฟแนนซ์ภายนอก</button>
-          <button type="button" data-mtab="customers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'customers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ลูกค้า</button>
           ${canViewSuppliers ? `<button type="button" data-mtab="suppliers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'suppliers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">คู่ค้า / ดีลเลอร์</button>` : ''}
           <button type="button" data-mtab="settings" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'settings' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ตั้งค่าร้าน &amp; Drive</button>
         </div>
@@ -264,12 +234,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
         load();
       });
       container.querySelector('#btn-add-model')?.addEventListener('click', () => openModelModal(null));
-    } else if (tab === 'customers') {
-      bindLiveSearch(container.querySelector('#c-search-input'), (val) => {
-        customerSearch = val;
-        load();
-      });
-      container.querySelector('#btn-add-cust')?.addEventListener('click', () => openCustomerModal(null));
     } else if (tab === 'suppliers') {
       bindLiveSearch(container.querySelector('#s-search-input'), (val) => {
         supplierFilter.search = val;
@@ -370,48 +334,6 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
       dataBox.querySelector('#btn-add-fin')?.addEventListener('click', () => openFinanceModal(null));
       dataBox.querySelectorAll('[data-edit-fin]').forEach((b) => {
         b.onclick = () => openFinanceModal(currentRows.find((x) => x._id === b.dataset.editFin));
-      });
-    } else if (tab === 'customers') {
-      const res = await api.get('/api/customers', { search: customerSearch, limit: 100 });
-      if (seq !== reqSeq || tab !== 'customers') return;
-      const rows = res.data || [];
-      currentRows = rows;
-      if (countEl) countEl.textContent = res.total ?? rows.length;
-      dataBox.innerHTML = `
-        <table class="data-table">
-          <thead><tr><th>ชื่อ-นามสกุล / นิติบุคคล</th><th>ประเภท</th><th>เลขบัตร / ผู้เสียภาษี</th><th>เบอร์โทร</th><th>ที่อยู่</th>${canEditCustomers ? '<th class="text-right">จัดการ</th>' : ''}</tr></thead>
-          <tbody>
-            ${
-              rows.length
-                ? rows
-                    .map((c) => {
-                      const metaParts = [
-                        c.fullNameEn || '',
-                        c.gender || '',
-                        c.birthdate ? `เกิด ${formatThaiBeDate(c.birthdate)}` : '',
-                      ].filter(Boolean);
-                      const expired = c.cardExpiryDate && isCardExpired(c.cardExpiryDate);
-                      return `<tr>
-                        <td>
-                          <div class="font-semibold text-slate-900">${escapeHtml(c.fullName)}</div>
-                          ${metaParts.length ? `<div class="text-[11px] text-slate-500">${escapeHtml(metaParts.join(' • '))}</div>` : ''}
-                          ${expired ? `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">บัตรหมดอายุ ${escapeHtml(formatThaiBeDate(c.cardExpiryDate))}</span>` : ''}
-                        </td>
-                        <td class="text-xs whitespace-nowrap">${c.customerType === 'COMPANY' ? 'นิติบุคคล' : 'บุคคลธรรมดา'}</td>
-                        <td class="text-xs tabular-nums whitespace-nowrap">${escapeHtml(c.idCardOrTaxId)}</td>
-                        <td class="text-xs tabular-nums whitespace-nowrap">${escapeHtml(c.phone)}</td>
-                        <td class="text-xs text-slate-600">${escapeHtml(c.address || '-')}</td>
-                        ${canEditCustomers ? `<td class="text-right whitespace-nowrap"><button type="button" data-edit-cust="${c._id}" class="btn-secondary btn-sm">แก้ไข</button></td>` : ''}
-                      </tr>`;
-                    })
-                    .join('')
-                : `<tr><td colspan="${canEditCustomers ? 6 : 5}" class="text-center py-8 text-slate-400">ยังไม่มีข้อมูลลูกค้าในระบบ (กด "เพิ่มลูกค้า / อ่านบัตร" เพื่อเพิ่มลูกค้าด้วยเครื่องอ่านบัตรประชาชน)</td></tr>`
-            }
-          </tbody>
-        </table>
-      `;
-      dataBox.querySelectorAll('[data-edit-cust]').forEach((b) => {
-        b.onclick = () => openCustomerModal(currentRows.find((x) => x._id === b.dataset.editCust));
       });
     } else if (tab === 'suppliers' && canViewSuppliers) {
       const res = await api.get('/api/suppliers', supplierFilter);

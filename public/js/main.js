@@ -12,6 +12,7 @@ import { renderSales } from './modules/sales.js';
 import { renderPos } from './modules/pos.js';
 import { renderDeliveries } from './modules/deliveries.js';
 import { renderServiceJobs } from './modules/serviceJobs.js';
+import { renderMembers } from './modules/members.js';
 import { renderAccounting } from './modules/accounting.js';
 import { renderMasters } from './modules/masters.js';
 import { renderEmployees } from './modules/employees.js';
@@ -114,6 +115,14 @@ const MENU_CONFIG = [
         roles: ['MANAGEMENT', 'SALES', 'INSPECTION', 'INVENTORY', 'ACCOUNTING'],
         render: renderServiceJobs,
       },
+      {
+        id: 'members',
+        label: 'สมาชิก',
+        subtitle: 'ฐานข้อมูลสมาชิก / ลูกค้า บุคคลธรรมดาและนิติบุคคล พร้อมอ่านบัตรประชาชนอัตโนมัติ',
+        icon: 'contact',
+        roles: ['MANAGEMENT', 'SALES', 'ACCOUNTING'],
+        render: renderMembers,
+      },
     ],
   },
   {
@@ -130,7 +139,7 @@ const MENU_CONFIG = [
       {
         id: 'masters',
         label: 'ข้อมูลหลัก & ตั้งค่า',
-        subtitle: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
+        subtitle: 'รุ่นรถ, ไฟแนนซ์, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
         icon: 'database',
         roles: ['MANAGEMENT', 'PURCHASING', 'SALES', 'ACCOUNTING'],
         render: renderMasters,

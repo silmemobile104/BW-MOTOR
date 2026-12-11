@@ -327,22 +327,43 @@ async function updateFinanceCompany(req, res, next) {
   }
 }
 
-// --- CUSTOMERS ---
+// --- CUSTOMERS / MEMBERS ---
 async function listCustomers(req, res, next) {
   try {
-    const { search, customerType, page = 1, limit = 50 } = req.query;
+    const { search, customerType, referralSource, page = 1, limit = 50 } = req.query;
     const filter = {};
     if (customerType) filter.customerType = customerType;
-    if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
-      filter.$or = [{ fullName: rx }, { fullNameEn: rx }, { phone: rx }, { idCardOrTaxId: rx }];
+    if (referralSource) filter.referralSource = referralSource;
+    if (search && String(search).trim()) {
+      const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { fullName: rx },
+        { fullNameEn: rx },
+        { phone: rx },
+        { idCardOrTaxId: rx },
+        { referralSource: rx },
+        { referralNote: rx },
+      ];
     }
     const skip = (Number(page) - 1) * Number(limit);
-    const [items, total] = await Promise.all([
+    const [items, total, totalAll, totalCompany] = await Promise.all([
       Customer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
       Customer.countDocuments(filter),
+      Customer.countDocuments({}),
+      Customer.countDocuments({ customerType: 'COMPANY' }),
     ]);
-    res.json({ success: true, data: items, total, page: Number(page), limit: Number(limit) });
+    res.json({
+      success: true,
+      data: items,
+      total,
+      page: Number(page),
+      limit: Number(limit),
+      summary: {
+        total: totalAll,
+        individual: Math.max(0, totalAll - totalCompany),
+        company: totalCompany,
+      },
+    });
   } catch (err) {
     next(err);
   }

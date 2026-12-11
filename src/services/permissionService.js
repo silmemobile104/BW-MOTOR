@@ -64,6 +64,12 @@ const MENU_DEFINITIONS = [
     description: 'เปิดใบงานซ่อม งานแต่ง งานเคลม เบิกอะไหล่ ตรวจ QC และออกบิล/ลูกหนี้เคลม',
   },
   {
+    id: 'members',
+    section: 'การขาย ส่งมอบ และศูนย์บริการ',
+    label: 'สมาชิก',
+    description: 'ฐานข้อมูลสมาชิก/ลูกค้า บุคคลธรรมดาและนิติบุคคล พร้อมอ่านบัตรประชาชนอัตโนมัติ',
+  },
+  {
     id: 'accounting',
     section: 'บัญชีและการตั้งค่าระบบ',
     label: 'บัญชี & ภาษี (VAT / AR / AP)',
@@ -73,7 +79,7 @@ const MENU_DEFINITIONS = [
     id: 'masters',
     section: 'บัญชีและการตั้งค่าระบบ',
     label: 'ข้อมูลหลัก & ตั้งค่า',
-    description: 'รุ่นรถ, ไฟแนนซ์, ลูกค้า, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
+    description: 'รุ่นรถ, ไฟแนนซ์, คู่ค้า และตั้งค่าร้าน / สถานะ Google Drive',
   },
   {
     id: 'employees',
@@ -100,7 +106,7 @@ const ALL_MENU_IDS = MENU_DEFINITIONS.map((m) => m.id);
 const VALID_MENU_SET = new Set(ALL_MENU_IDS);
 
 // Safety locks: prevent Management from locking themselves out or escalating non-management to edit RBAC
-const LOCKED_MANAGEMENT_MENUS = ['dashboard', 'masters', 'employees', 'permissions'];
+const LOCKED_MANAGEMENT_MENUS = ['dashboard', 'members', 'masters', 'employees', 'permissions'];
 const MANAGEMENT_ONLY_MENUS = ['permissions'];
 
 const DEFAULT_ROLE_MENUS = {
@@ -108,8 +114,8 @@ const DEFAULT_ROLE_MENUS = {
   [ROLES.PURCHASING]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'masters'],
   [ROLES.INSPECTION]: ['dashboard', 'inspection', 'vehicles', 'inventory', 'deliveries', 'service-jobs'],
   [ROLES.INVENTORY]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'service-jobs'],
-  [ROLES.SALES]: ['dashboard', 'purchasing', 'vehicles', 'inventory', 'sales', 'pos', 'deliveries', 'service-jobs', 'masters'],
-  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'accounting', 'masters', 'audit-logs'],
+  [ROLES.SALES]: ['dashboard', 'purchasing', 'vehicles', 'inventory', 'sales', 'pos', 'deliveries', 'service-jobs', 'members', 'masters'],
+  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'members', 'accounting', 'masters', 'audit-logs'],
 };
 
 let cachedMatrix = null;

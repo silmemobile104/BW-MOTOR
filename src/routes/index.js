@@ -100,12 +100,12 @@ router.put(
 router.get('/customers', authorizeRoles(...ALL_ROLES), masterCtrl.listCustomers);
 router.post(
   '/customers',
-  authorizeMenus('masters', 'sales', 'pos', 'service-jobs', 'accounting'),
+  authorizeMenus('members', 'masters', 'sales', 'pos', 'service-jobs', 'accounting'),
   masterCtrl.createCustomer
 );
 router.put(
   '/customers/:id',
-  authorizeMenus('masters', 'sales', 'pos', 'service-jobs', 'accounting'),
+  authorizeMenus('members', 'masters', 'sales', 'pos', 'service-jobs', 'accounting'),
   masterCtrl.updateCustomer
 );
 

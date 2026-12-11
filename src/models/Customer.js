@@ -1,5 +1,16 @@
 const mongoose = require('mongoose');
 
+const REFERRAL_SOURCES = [
+  '',
+  'พนักงานแนะนำ',
+  'TIKTOK',
+  'FACEBOOK',
+  'INSTAGRAMS',
+  'คนรู้จักแนะนำ',
+  'เคยซื้อแล้ว',
+  'อื่นๆ',
+];
+
 const customerSchema = new mongoose.Schema(
   {
     fullName: {
@@ -26,6 +37,16 @@ const customerSchema = new mongoose.Schema(
       type: String,
       enum: ['INDIVIDUAL', 'COMPANY'],
       default: 'INDIVIDUAL',
+    },
+    referralSource: {
+      type: String,
+      enum: REFERRAL_SOURCES,
+      default: '',
+    },
+    referralNote: {
+      type: String,
+      trim: true,
+      default: '',
     },
     fullNameEn: {
       type: String,
@@ -64,5 +85,6 @@ const customerSchema = new mongoose.Schema(
 customerSchema.index({ fullName: 1 });
 customerSchema.index({ phone: 1 });
 customerSchema.index({ idCardOrTaxId: 1 });
+customerSchema.index({ referralSource: 1 });
 
 module.exports = mongoose.model('Customer', customerSchema);
