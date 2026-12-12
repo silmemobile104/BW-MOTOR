@@ -24,6 +24,14 @@
           <input type="radio" name="copyMode" value="COPY" /> สำเนา (COPY)
         </label>
       </span>
+      <span id="transfer-toggle-wrap" style="display:none; margin-left: 16px; gap: 12px; align-items: center;">
+        <label style="font-size: 12.5px; cursor: pointer;">
+          <input type="checkbox" id="chk-autofill-mode" checked /> กรอกข้อมูลอัตโนมัติ
+        </label>
+        <label id="lbl-open-transfer-mode" style="font-size: 12.5px; cursor: pointer;">
+          <input type="checkbox" id="chk-open-transfer-mode" /> โอนลอย (เว้นว่างผู้รับโอนและราคาใน ขส.บ.10)
+        </label>
+      </span>
     </div>
     <div class="toolbar-right">
       <button type="button" id="btn-print-now" class="btn-print">สั่งพิมพ์กระดาษ A4 (Print)</button>

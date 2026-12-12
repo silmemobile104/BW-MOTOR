@@ -8,7 +8,14 @@ import {
   DOC_TYPE_LABELS,
   openPrintWindow,
 } from '../utils/format.js';
-import { toast, openModal, renderPhotoGallery, refreshIcons } from '../utils/ui.js';
+import {
+  toast,
+  openModal,
+  renderPhotoGallery,
+  renderInStockProductPicker,
+  bindInStockProductPickers,
+  refreshIcons,
+} from '../utils/ui.js';
 
 export async function renderInspection(container, { user, canSeeCosts }) {
   let activeTab = 'preps'; // 'preps' (Doc 2) | 'appraisals' (Doc 1 Used Inspection)
@@ -19,11 +26,6 @@ export async function renderInspection(container, { user, canSeeCosts }) {
   const canEditPrep = ['MANAGEMENT', 'INSPECTION', 'INVENTORY'].includes(user.role);
   const canIssuePart = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
   const canSetLabor = ['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(user.role);
-
-  let products = (await api.get('/api/products', { limit: 500 })).data || [];
-  async function refreshProducts() {
-    products = (await api.get('/api/products', { limit: 500 })).data || [];
-  }
 
   async function load() {
     const [prepsRes, aprRes] = await Promise.all([
@@ -271,19 +273,15 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                 canIssuePart
                   ? `
                 <form id="issue-part-form" class="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-200">
-                  <div class="flex-1 min-w-[220px]">
-                    <label class="text-xs font-semibold text-slate-600">เบิกอะไหล่/ชุดแต่งเพิ่ม (ฝ่ายสต็อก)</label>
-                    <select name="productId" required class="input-field">
-                      ${products
-                        .map(
-                          (pr) =>
-                            `<option value="${pr._id}">${escapeHtml(pr.sku)} - ${escapeHtml(pr.name)} (คงเหลือ ${pr.sellableQty} ${escapeHtml(pr.unit)})</option>`
-                        )
-                        .join('')}
-                    </select>
+                  <div class="flex-1 min-w-[260px]">
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">เบิกอะไหล่/ชุดแต่งเพิ่ม (ฝ่ายสต็อก — เฉพาะสินค้าที่มีในสต็อก)</label>
+                    ${renderInStockProductPicker({
+                      name: 'productId',
+                      placeholder: 'พิมพ์ค้นหา SKU, ชื่ออะไหล่/ชุดแต่ง, รุ่นรถ...',
+                    })}
                   </div>
                   <div class="w-24">
-                    <label class="text-xs font-semibold text-slate-600">จำนวน</label>
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">จำนวน</label>
                     <input type="number" name="qty" min="1" value="1" required class="input-field tabular-nums" />
                   </div>
                   <button type="submit" class="btn-primary">ตัดเบิกเข้าคันนี้</button>
@@ -411,16 +409,22 @@ export async function renderInspection(container, { user, canSeeCosts }) {
       }
     });
 
+    bindInStockProductPickers(overlay);
+
     overlay.querySelector('#issue-part-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const productId = String(fd.get('productId') || '').trim();
+      if (!productId) {
+        toast('กรุณาค้นหาและเลือกรายการอะไหล่/ชุดแต่งที่มีในสต็อกก่อนตัดเบิก', 'warning');
+        return;
+      }
       try {
         const r = await api.post(`/api/preps/${prep._id}/issue-part`, {
-          productId: fd.get('productId'),
+          productId,
           qty: Number(fd.get('qty')),
         });
         toast(r.message);
-        await refreshProducts();
         close();
         load();
         openPrepModal(prep._id);

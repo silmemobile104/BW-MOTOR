@@ -1,4 +1,5 @@
-import { escapeHtml } from './format.js';
+import { api } from '../api.js';
+import { escapeHtml, fmtInt, DOC_TYPE_LABELS, openPrintWindow, THAI_PROVINCES } from './format.js';
 
 export function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
@@ -197,5 +198,518 @@ export function bindLiveSearch(inputEl, onSearch, delayMs = 220) {
   });
   inputEl.addEventListener('input', () => {
     if (!composing) trigger();
+  });
+}
+
+/**
+ * สร้างช่องเลือกจังหวัดแบบพิมพ์ค้นหาและคลิกเลือกได้ทันที (77 จังหวัด)
+ */
+export function renderProvincePicker({
+  name = 'licenseProvince',
+  value = '',
+  placeholder = 'พิมพ์ค้นหา หรือเลือกจังหวัดป้ายทะเบียน...',
+  required = false,
+} = {}) {
+  return `
+    <div class="relative" data-province-picker>
+      <div class="relative">
+        <input
+          type="text"
+          name="${escapeHtml(name)}"
+          value="${escapeHtml(value || '')}"
+          autocomplete="off"
+          ${required ? 'required' : ''}
+          placeholder="${escapeHtml(placeholder)}"
+          data-province-input
+          class="input-field pr-14"
+        />
+        <button
+          type="button"
+          data-province-clear
+          title="ล้างจังหวัด"
+          class="${value ? '' : 'hidden'} absolute right-7 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >&times;</button>
+        <button
+          type="button"
+          data-province-toggle
+          title="เปิดรายชื่อจังหวัด"
+          class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >
+          <i data-lucide="chevron-down" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div
+        data-province-menu
+        class="hidden absolute left-0 right-0 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl z-50 py-1 text-sm"
+      ></div>
+    </div>
+  `;
+}
+
+/**
+ * ผูกการทำงานให้ทุกช่อง [data-province-picker] ภายใน container/modal
+ */
+export function bindProvincePickers(rootEl) {
+  if (!rootEl) return;
+  const BKK_ALIASES = ['กทม', 'กทม.', 'กรุงเทพ', 'กรุงเทพฯ', 'bkk'];
+
+  rootEl.querySelectorAll('[data-province-picker]').forEach((wrap) => {
+    const input = wrap.querySelector('[data-province-input]');
+    const menu = wrap.querySelector('[data-province-menu]');
+    const clearBtn = wrap.querySelector('[data-province-clear]');
+    const toggleBtn = wrap.querySelector('[data-province-toggle]');
+    if (!input || !menu) return;
+
+    let open = false;
+
+    function syncClearBtn() {
+      if (clearBtn) clearBtn.classList.toggle('hidden', !input.value.trim());
+    }
+
+    function filterProvinces(query) {
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) return THAI_PROVINCES;
+      const isBkkAlias = BKK_ALIASES.some((a) => a.includes(q) || q.includes(a));
+      const isBetongAlias = 'betong'.includes(q) || 'ยะลา'.includes(q);
+      return THAI_PROVINCES.filter(
+        (p) =>
+          p.toLowerCase().includes(q) ||
+          (isBkkAlias && p === 'กรุงเทพมหานคร') ||
+          (isBetongAlias && p === 'เบตง')
+      );
+    }
+
+    function renderMenu(query = '') {
+      const matches = filterProvinces(query);
+      const current = input.value.trim();
+      if (!matches.length) {
+        menu.innerHTML = `<div class="px-3 py-2 text-xs text-slate-400">ไม่พบจังหวัดที่ค้นหา</div>`;
+      } else {
+        menu.innerHTML = matches
+          .map(
+            (p) => `
+          <button
+            type="button"
+            data-province-opt="${escapeHtml(p)}"
+            class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-[#1D4ED8] flex items-center justify-between ${
+              p === current ? 'bg-blue-50/80 text-[#1D4ED8] font-semibold' : 'text-slate-700'
+            }"
+          >
+            <span>${escapeHtml(p)}</span>
+            ${p === current ? '<span class="text-xs">✓</span>' : ''}
+          </button>
+        `
+          )
+          .join('');
+        menu.querySelectorAll('[data-province-opt]').forEach((optBtn) => {
+          optBtn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            input.value = optBtn.dataset.provinceOpt;
+            syncClearBtn();
+            closeMenu();
+          });
+        });
+      }
+    }
+
+    function openMenu(showAll = false) {
+      open = true;
+      renderMenu(showAll ? '' : input.value);
+      menu.classList.remove('hidden');
+    }
+
+    function closeMenu() {
+      open = false;
+      menu.classList.add('hidden');
+    }
+
+    input.addEventListener('focus', () => openMenu(false));
+    input.addEventListener('input', () => {
+      syncClearBtn();
+      openMenu(false);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu();
+      } else if (e.key === 'Enter' && open) {
+        const matches = filterProvinces(input.value);
+        if (matches.length >= 1) {
+          e.preventDefault();
+          input.value = matches[0];
+          syncClearBtn();
+          closeMenu();
+        }
+      }
+    });
+    input.addEventListener('blur', () => {
+      setTimeout(closeMenu, 140);
+    });
+
+    toggleBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (open) closeMenu();
+      else {
+        input.focus();
+        openMenu(true);
+      }
+    });
+
+    clearBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      input.value = '';
+      syncClearBtn();
+      input.focus();
+      openMenu(true);
+    });
+
+    syncClearBtn();
+  });
+}
+
+/**
+ * สร้างช่องค้นหาและเลือกอะไหล่/ชุดแต่ง "เฉพาะที่มีในสต็อกพร้อมขาย (sellableQty > 0)"
+ * รองรับการค้นหาแบบ Real-time ผ่าน API (/api/products?stockStatus=IN_STOCK) เพื่อรองรับสินค้ารายการจำนวนมากในอนาคต
+ */
+export function renderInStockProductPicker({
+  name = 'productId',
+  id = '',
+  category = '',
+  showPrice = false,
+  placeholder = 'พิมพ์ค้นหา SKU, ชื่ออะไหล่/ชุดแต่ง, รุ่นรถ (เฉพาะมีสต็อก)...',
+  inputClass = '',
+} = {}) {
+  return `
+    <div
+      class="relative"
+      data-product-picker
+      ${id ? `id="${escapeHtml(id)}"` : ''}
+      data-picker-category="${escapeHtml(category)}"
+      data-picker-show-price="${showPrice ? '1' : '0'}"
+    >
+      <input type="hidden" name="${escapeHtml(name)}" value="" data-product-id />
+      <div class="relative">
+        <input
+          type="text"
+          autocomplete="off"
+          placeholder="${escapeHtml(placeholder)}"
+          data-product-search
+          class="input-field pr-14 ${inputClass}"
+        />
+        <button
+          type="button"
+          data-product-clear
+          title="ล้างรายการที่เลือก"
+          class="hidden absolute right-7 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >&times;</button>
+        <button
+          type="button"
+          data-product-toggle
+          title="เปิดรายการสินค้าที่มีในสต็อก"
+          class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >
+          <i data-lucide="search" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div
+        data-product-menu
+        class="hidden absolute left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl z-50 py-1 text-xs"
+      ></div>
+    </div>
+  `;
+}
+
+/**
+ * ผูกการทำงานให้ทุกช่อง [data-product-picker] ภายใน container/modal
+ * คืนค่า map ของ controller helpers ต่อแต่ละ picker (รองรับ getSelected(), clear())
+ */
+export function bindInStockProductPickers(rootEl, { onSelect = null } = {}) {
+  const controllers = new Map();
+  if (!rootEl) return controllers;
+
+  rootEl.querySelectorAll('[data-product-picker]').forEach((wrap) => {
+    const hiddenId = wrap.querySelector('[data-product-id]');
+    const searchInput = wrap.querySelector('[data-product-search]');
+    const menu = wrap.querySelector('[data-product-menu]');
+    const clearBtn = wrap.querySelector('[data-product-clear]');
+    const toggleBtn = wrap.querySelector('[data-product-toggle]');
+    if (!hiddenId || !searchInput || !menu) return;
+
+    const category = wrap.dataset.pickerCategory || '';
+    const showPrice = wrap.dataset.pickerShowPrice === '1';
+
+    let isOpen = false;
+    let timer = null;
+    let composing = false;
+    let reqSeq = 0;
+    let latestItems = [];
+    let selectedProduct = null;
+
+    function syncClearBtn() {
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !searchInput.value.trim() && !hiddenId.value);
+      }
+    }
+
+    function selectProduct(prod) {
+      selectedProduct = prod;
+      hiddenId.value = prod._id;
+      searchInput.value = `${prod.sku} - ${prod.name} (คงเหลือ ${fmtInt(prod.sellableQty)} ${prod.unit || 'ชิ้น'})`;
+      syncClearBtn();
+      closeMenu();
+
+      // Auto-sync adjacent qty input max if inside the same form
+      const form = wrap.closest('form');
+      const qtyInput = form?.querySelector('input[name="qty"]');
+      if (qtyInput && Number(prod.sellableQty) > 0) {
+        qtyInput.max = String(prod.sellableQty);
+        if (Number(qtyInput.value || 1) > Number(prod.sellableQty)) {
+          qtyInput.value = String(prod.sellableQty);
+        }
+      }
+
+      if (typeof onSelect === 'function') {
+        onSelect(prod, wrap);
+      }
+    }
+
+    function clearSelection({ focus = false } = {}) {
+      selectedProduct = null;
+      hiddenId.value = '';
+      searchInput.value = '';
+      const form = wrap.closest('form');
+      const qtyInput = form?.querySelector('input[name="qty"]');
+      if (qtyInput) qtyInput.removeAttribute('max');
+      syncClearBtn();
+      if (focus) {
+        searchInput.focus();
+        openAndFetch('');
+      }
+    }
+
+    function closeMenu() {
+      isOpen = false;
+      menu.classList.add('hidden');
+    }
+
+    async function fetchAndRender(query = '') {
+      const seq = ++reqSeq;
+      menu.innerHTML = `<div class="px-3 py-3 text-slate-400 text-center">กำลังค้นหาสินค้าที่มีในสต็อก...</div>`;
+      try {
+        const params = { stockStatus: 'IN_STOCK', limit: 50 };
+        if (category) params.category = category;
+        if (query && query.trim()) params.search = query.trim();
+
+        const res = await api.get('/api/products', params);
+        if (seq !== reqSeq || !isOpen) return;
+
+        const items = (res.data || []).filter((p) => Number(p.sellableQty || 0) > 0);
+        latestItems = items;
+        const total = Number(res.total || items.length);
+
+        if (!items.length) {
+          menu.innerHTML = `<div class="px-3 py-4 text-center text-slate-400">${
+            query.trim()
+              ? 'ไม่พบอะไหล่/ชุดแต่งที่มีในสต็อกตรงกับคำค้นหา'
+              : 'ยังไม่มีสินค้าคงเหลือในสต็อกพร้อมขาย'
+          }</div>`;
+          return;
+        }
+
+        menu.innerHTML = `
+          ${items
+            .map(
+              (p) => `
+            <button
+              type="button"
+              data-prod-opt="${p._id}"
+              class="w-full text-left px-3 py-2 hover:bg-blue-50 transition flex items-start justify-between gap-2 border-b border-slate-100 last:border-b-0 ${
+                selectedProduct?._id === p._id ? 'bg-blue-50/80' : ''
+              }"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold text-slate-900 truncate">${escapeHtml(p.name)}</div>
+                <div class="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span class="tabular-nums font-medium text-slate-600">${escapeHtml(p.sku)}</span>
+                  <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">${escapeHtml(DOC_TYPE_LABELS[p.category] || p.category)}</span>
+                  ${
+                    (p.compatibleModels || []).length
+                      ? `<span class="truncate text-slate-400">รุ่น: ${escapeHtml(p.compatibleModels.slice(0, 2).join(', '))}</span>`
+                      : ''
+                  }
+                </div>
+              </div>
+              <div class="text-right shrink-0 tabular-nums">
+                <div class="font-bold text-emerald-700">เหลือ ${fmtInt(p.sellableQty)} ${escapeHtml(p.unit || 'ชิ้น')}</div>
+                ${showPrice ? `<div class="text-[11px] text-[#1D4ED8] font-semibold">฿${fmtInt(p.sellingPrice)}</div>` : ''}
+              </div>
+            </button>
+          `
+            )
+            .join('')}
+          ${
+            total > items.length
+              ? `<div class="px-3 py-1.5 bg-slate-50 text-[11px] text-slate-500 text-center border-t border-slate-100">แสดง ${items.length} จากทั้งหมด ${fmtInt(total)} รายการที่มีสต็อก — พิมพ์คำค้นหาเพิ่มเติมเพื่อกรองให้แคบลง</div>`
+              : ''
+          }
+        `;
+
+        menu.querySelectorAll('[data-prod-opt]').forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            const found = latestItems.find((x) => x._id === btn.dataset.prodOpt);
+            if (found) selectProduct(found);
+          });
+        });
+      } catch (err) {
+        if (seq !== reqSeq) return;
+        menu.innerHTML = `<div class="px-3 py-3 text-rose-600 text-center">${escapeHtml(err.message || 'โหลดรายการสินค้าไม่สำเร็จ')}</div>`;
+      }
+    }
+
+    function openAndFetch(query = '') {
+      isOpen = true;
+      menu.classList.remove('hidden');
+      clearTimeout(timer);
+      timer = setTimeout(() => fetchAndRender(query), query ? 180 : 0);
+    }
+
+    searchInput.addEventListener('focus', () => {
+      openAndFetch(selectedProduct ? '' : searchInput.value);
+    });
+    searchInput.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    searchInput.addEventListener('compositionend', () => {
+      composing = false;
+      selectedProduct = null;
+      hiddenId.value = '';
+      syncClearBtn();
+      openAndFetch(searchInput.value);
+    });
+    searchInput.addEventListener('input', () => {
+      selectedProduct = null;
+      hiddenId.value = '';
+      syncClearBtn();
+      if (!composing) openAndFetch(searchInput.value);
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu();
+      } else if (e.key === 'Enter' && isOpen && !hiddenId.value && latestItems.length > 0) {
+        e.preventDefault();
+        selectProduct(latestItems[0]);
+      }
+    });
+    searchInput.addEventListener('blur', () => {
+      setTimeout(closeMenu, 160);
+    });
+
+    toggleBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (isOpen) {
+        closeMenu();
+      } else {
+        searchInput.focus();
+        openAndFetch(selectedProduct ? '' : searchInput.value);
+      }
+    });
+
+    clearBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      clearSelection({ focus: true });
+    });
+
+    const ctrl = {
+      getSelected: () => selectedProduct,
+      clear: clearSelection,
+    };
+    controllers.set(wrap.id || wrap, ctrl);
+    syncClearBtn();
+  });
+
+  return controllers;
+}
+
+/**
+ * แสดง Pop-up หลังทำรายการซื้อ-ขายเสร็จ พร้อมปุ่มพิมพ์สัญญาซื้อขาย & แบบคำขอโอน ขส.บ. 10 ทันที
+ * หากระบุ source (PURCHASE | SALE | DELIVERY) และ sourceId ระบบจะดึงข้อมูลผู้ซื้อ ผู้ขาย รถ และบริษัทลงแบบฟอร์มให้อัตโนมัติ
+ */
+export function openBlankTransferPrintModal({
+  title = 'ทำรายการสำเร็จ — พิมพ์เอกสารซื้อขายและโอนกรรมสิทธิ์',
+  subtitle = 'ระบบดึงข้อมูลผู้ซื้อ ผู้ขาย ข้อมูลรถ และบริษัทลงในแบบฟอร์ม A4 ให้อัตโนมัติ (สามารถสลับเป็นแบบเปล่าหรือโอนลอยได้ในหน้าพิมพ์)',
+  source = '',
+  sourceId = '',
+  primaryPrint = null,
+} = {}) {
+  const extraQs = source && sourceId ? `source=${encodeURIComponent(source)}` : '';
+  const hasAuto = Boolean(extraQs);
+
+  openModal({
+    title,
+    subtitle,
+    size: 'md',
+    bodyHtml: `
+      <div class="space-y-3 text-sm">
+        <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2.5">
+          <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-600 shrink-0"></i>
+          <div class="text-xs leading-relaxed">
+            บันทึกรายการเรียบร้อยแล้ว ${
+              hasAuto
+                ? 'กดพิมพ์เอกสารทั้ง 2 ฉบับด้านล่างได้ทันที ระบบกรอกข้อมูลผู้ซื้อ ผู้ขาย รถ และบริษัทให้อัตโนมัติ'
+                : 'สามารถกดพิมพ์เอกสารทั้ง 2 ฉบับด้านล่างได้ทันที'
+            }
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button type="button" id="bf-print-contract" class="p-3.5 rounded-xl border border-slate-200 hover:border-[#1D4ED8] hover:bg-blue-50/50 text-left transition flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg bg-blue-100 text-[#1D4ED8] flex items-center justify-center shrink-0">
+              <i data-lucide="file-text" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="font-display font-semibold text-slate-900 text-sm">สัญญาซื้อขายรถจักรยานยนต์</div>
+              <div class="text-xs text-slate-500 mt-0.5">${hasAuto ? 'กรอกข้อมูลอัตโนมัติ • 1 หน้า A4' : 'แบบฟอร์มเปล่า 1 หน้า A4'}</div>
+            </div>
+          </button>
+
+          <button type="button" id="bf-print-dlt" class="p-3.5 rounded-xl border border-slate-200 hover:border-[#1D4ED8] hover:bg-blue-50/50 text-left transition flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+              <i data-lucide="files" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="font-display font-semibold text-slate-900 text-sm">แบบคำขอโอนและรับโอน</div>
+              <div class="text-xs text-slate-500 mt-0.5">ขส.บ. 10 ท.-11-ท. (${hasAuto ? 'กรอกอัตโนมัติ • 2 หน้า' : '2 หน้า หน้า-หลัง'})</div>
+            </div>
+          </button>
+        </div>
+
+        <button type="button" id="bf-print-both" class="w-full btn-primary py-2.5 justify-center">
+          <i data-lucide="printer" class="w-4 h-4"></i>
+          พิมพ์ทั้ง 2 ฉบับพร้อมกัน (สัญญาซื้อขาย + ขส.บ. 10 รวม 3 หน้า A4)
+        </button>
+
+        ${
+          primaryPrint?.type && primaryPrint?.id
+            ? `<button type="button" id="bf-print-primary" class="w-full btn-secondary py-2 justify-center">
+                <i data-lucide="file-check" class="w-4 h-4"></i>
+                ${escapeHtml(primaryPrint.label || 'พิมพ์เอกสารระบบ (A4)')}
+              </button>`
+            : ''
+        }
+      </div>
+    `,
+    footerHtml: `<button type="button" data-close-modal class="btn-secondary">ปิดหน้าต่าง</button>`,
+    onMount(ov) {
+      ov.querySelector('#bf-print-contract').onclick = () =>
+        openPrintWindow('BLANK_SALE_CONTRACT', sourceId, extraQs);
+      ov.querySelector('#bf-print-dlt').onclick = () =>
+        openPrintWindow('BLANK_DLT_TRANSFER', sourceId, extraQs);
+      ov.querySelector('#bf-print-both').onclick = () =>
+        openPrintWindow('BLANK_BOTH_FORMS', sourceId, extraQs);
+      if (primaryPrint?.type && primaryPrint?.id) {
+        ov.querySelector('#bf-print-primary').onclick = () =>
+          openPrintWindow(primaryPrint.type, primaryPrint.id);
+      }
+    },
   });
 }

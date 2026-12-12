@@ -59,25 +59,85 @@ export function isCardExpired(isoYmd) {
   return isoYmd < todayIso;
 }
 
+export function parseThaiAddress(rawAddress = '') {
+  const out = {
+    houseNo: '',
+    moo: '',
+    soi: '',
+    road: '',
+    subDistrict: '',
+    district: '',
+    province: '',
+  };
+  const str = String(rawAddress || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\b\d{5}\b/g, '')
+    .trim();
+  if (!str) return out;
+
+  const houseMatch = str.match(/^(?:บ้านเลขที่\s*|เลขที่\s*)?([0-9]+(?:\/[0-9A-Za-z-]+)?)/);
+  if (houseMatch) out.houseNo = houseMatch[1].trim();
+
+  const mooMatch = str.match(/(?:หมู่ที่|หมู่|ม\.)\s*([0-9]+)/);
+  if (mooMatch) out.moo = mooMatch[1].trim();
+
+  const soiMatch = str.match(
+    /(?:ตรอก\/ซอย|ตรอก|ซอย|ซ\.)\s*([^\s,]+(?:\s+[^\s,]+)?)(?=\s+(?:ถนน|ถ\.|แขวง|ตำบล|ต\.|เขต|อำเภอ|อ\.|จังหวัด|จ\.|กรุงเทพ)|$)/
+  );
+  if (soiMatch) out.soi = soiMatch[1].trim();
+
+  const roadMatch = str.match(
+    /(?:ถนน|ถ\.)\s*([^\s,]+(?:\s+[^\s,]+)?)(?=\s+(?:แขวง|ตำบล|ต\.|เขต|อำเภอ|อ\.|จังหวัด|จ\.|กรุงเทพ)|$)/
+  );
+  if (roadMatch) out.road = roadMatch[1].trim();
+
+  const subMatch = str.match(/(?:แขวง|ตำบล|ต\.)\s*([^\s,]+)/);
+  if (subMatch) out.subDistrict = subMatch[1].trim();
+
+  const distMatch = str.match(/(?:เขต|อำเภอ|อ\.)\s*([^\s,]+)/);
+  if (distMatch) out.district = distMatch[1].trim();
+
+  const provMatch = str.match(/(?:จังหวัด|จ\.)\s*([^\s,]+)/);
+  if (provMatch) {
+    out.province = provMatch[1].trim();
+  } else if (/กรุงเทพมหานคร|กรุงเทพฯ|กทม\.?/.test(str)) {
+    out.province = 'กรุงเทพมหานคร';
+  }
+
+  return out;
+}
+
 function normalizeCardData(raw = {}) {
   const citizenId = String(raw.citizenId || '').replace(/\s+/g, '').trim();
   const prefix = String(raw.prefix || '').trim();
   const firstName = String(raw.firstName || '').trim();
   const lastName = String(raw.lastName || '').trim();
-  const fullName = `${prefix}${firstName}${lastName ? ' ' + lastName : ''}`.replace(/\s+/g, ' ').trim();
+  const nameWithoutPrefix = `${firstName}${lastName ? ' ' + lastName : ''}`.replace(/\s+/g, ' ').trim();
+  const fullName = `${prefix}${nameWithoutPrefix}`.replace(/\s+/g, ' ').trim();
   const fullNameEn = `${String(raw.firstNameEn || '').trim()} ${String(raw.lastNameEn || '').trim()}`
     .replace(/\s+/g, ' ')
     .trim();
   const address = String(raw.address || '').replace(/\s+/g, ' ').trim();
+  const addressDetail = parseThaiAddress(address);
+  const birthdate = String(raw.birthdate || '').trim();
+  const age = calcAgeFromIso(birthdate);
   const gender = ['ชาย', 'หญิง', 'ไม่ระบุ'].includes(raw.gender) ? raw.gender : '';
 
   return {
     citizenId,
+    prefix,
+    firstName,
+    lastName,
+    nameWithoutPrefix,
     fullName,
     fullNameEn,
-    birthdate: String(raw.birthdate || '').trim(),
+    birthdate,
+    age,
+    nationality: 'ไทย',
     gender,
     address,
+    addressDetail,
+    idCardIssuedBy: String(raw.issuer || raw.issuedBy || raw.idCardIssuedBy || '').trim(),
     cardIssueDate: String(raw.issueDate || '').trim(),
     cardExpiryDate: String(raw.expiryDate || '').trim(),
     photo: typeof raw.photo === 'string' && raw.photo.startsWith('data:image/') ? raw.photo : '',

@@ -108,6 +108,7 @@ async function updateVehicle(req, res, next) {
     const before = vehicle.toObject();
     const {
       licensePlate,
+      licenseProvince,
       mileage,
       color,
       sellingPrice,
@@ -142,6 +143,7 @@ async function updateVehicle(req, res, next) {
     }
 
     if (licensePlate !== undefined) vehicle.licensePlate = licensePlate;
+    if (licenseProvince !== undefined) vehicle.licenseProvince = String(licenseProvince || '').trim();
     if (mileage !== undefined) vehicle.mileage = Number(mileage);
     if (color !== undefined) vehicle.color = color;
 

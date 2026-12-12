@@ -8,7 +8,7 @@ import {
   DOC_TYPE_LABELS,
   openPrintWindow,
 } from '../utils/format.js';
-import { toast, openModal, renderPhotoGallery, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { toast, openModal, openBlankTransferPrintModal, renderPhotoGallery, bindLiveSearch, refreshIcons } from '../utils/ui.js';
 
 export async function renderDeliveries(container, { user, allowedMenus = [] }) {
   const canCreate = ['MANAGEMENT', 'SALES', 'INSPECTION'].includes(user.role) || allowedMenus.includes('deliveries');
@@ -125,8 +125,12 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
               </td>
               <td class="text-xs whitespace-nowrap">${fmtDate(del.deliveryDate)}</td>
               <td class="text-xs text-slate-600">${escapeHtml(del.deliveredBy?.fullName || '-')}</td>
-              <td class="text-right">
-                <button type="button" data-print-del="${del._id}" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-3.5 h-3.5"></i> พิมพ์ใบที่ 4 (A4)</button>
+              <td class="text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                  <button type="button" data-print-del="${del._id}" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-3.5 h-3.5"></i> ใบที่ 4</button>
+                  <button type="button" data-print-blank-contract="${del._id}" class="btn-secondary btn-sm" title="พิมพ์สัญญาซื้อขาย (กรอกข้อมูลอัตโนมัติ)">สัญญาซื้อขาย</button>
+                  <button type="button" data-print-blank-dlt="${del._id}" class="btn-secondary btn-sm" title="พิมพ์แบบคำขอโอน ขส.บ. 10 (กรอกข้อมูลอัตโนมัติ 2 หน้า)">ขส.บ.10</button>
+                </div>
               </td>
             </tr>
           `
@@ -143,6 +147,12 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
     });
     archiveBox.querySelectorAll('[data-print-del]').forEach((b) => {
       b.onclick = () => openPrintWindow('DELIVERY', b.dataset.printDel);
+    });
+    archiveBox.querySelectorAll('[data-print-blank-contract]').forEach((b) => {
+      b.onclick = () => openPrintWindow('BLANK_SALE_CONTRACT', b.dataset.printBlankContract, 'source=DELIVERY');
+    });
+    archiveBox.querySelectorAll('[data-print-blank-dlt]').forEach((b) => {
+      b.onclick = () => openPrintWindow('BLANK_DLT_TRANSFER', b.dataset.printBlankDlt, 'source=DELIVERY');
     });
     refreshIcons();
   }
@@ -286,7 +296,15 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
         toast(r.message);
         close();
         load();
-        openPrintWindow('DELIVERY', r.data.delivery._id);
+        openBlankTransferPrintModal({
+          title: `ส่งมอบรถสำเร็จ — ${r.data?.delivery?.docNo || ''}`,
+          subtitle: 'ระบบกรอกข้อมูลเจ้าของโชว์รูม ลูกค้า ข้อมูลรถ ราคา และไฟแนนซ์ลงแบบฟอร์มให้อัตโนมัติ',
+          source: 'DELIVERY',
+          sourceId: r.data?.delivery?._id || '',
+          primaryPrint: r.data?.delivery?._id
+            ? { type: 'DELIVERY', id: r.data.delivery._id, label: 'พิมพ์ใบส่งมอบรถ (ใบที่ 4)' }
+            : null,
+        });
       } catch (err) {
         toast(err.message, 'error');
       }

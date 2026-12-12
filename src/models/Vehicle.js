@@ -68,6 +68,11 @@ const vehicleSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    licenseProvince: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     status: {
       type: String,
       enum: VEHICLE_STATUSES,

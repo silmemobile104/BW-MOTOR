@@ -5,6 +5,7 @@ import {
   SUPPLIER_CATEGORY_LABELS,
 } from '../utils/format.js';
 import { toast, openModal, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { readThaiIdCard } from '../utils/smartcard.js';
 
 export async function renderMasters(container, { user, allowedMenus = [] }) {
   const isMgmt = user.role === 'MANAGEMENT';
@@ -364,52 +365,225 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
       const res = await api.get('/api/settings');
       if (seq !== reqSeq || tab !== 'settings') return;
       const { shopProfile: sp, driveStatus: ds } = res.data;
+      const op = sp.ownerParty || {};
+      const oa = op.addressDetail || {};
+      const dis = !isMgmt ? 'disabled' : '';
       dataBox.innerHTML = `
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <form id="shop-settings-form" class="card p-5 space-y-3 text-sm">
-            <h3 class="font-display font-semibold text-slate-900">ข้อมูลหัวเอกสาร A4 โชว์รูม BW MOTOR</h3>
-            <div><label class="form-label">ชื่อบริษัท / โชว์รูม</label><input name="shopName" value="${escapeHtml(sp.shopName)}" ${!isMgmt ? 'disabled' : ''} class="input-field" /></div>
-            <div class="grid grid-cols-2 gap-3">
-              <div><label class="form-label">สาขา</label><input name="branchName" value="${escapeHtml(sp.branchName || '')}" ${!isMgmt ? 'disabled' : ''} class="input-field" /></div>
-              <div><label class="form-label">เลขประจำตัวผู้เสียภาษี</label><input name="taxId" value="${escapeHtml(sp.taxId || '')}" ${!isMgmt ? 'disabled' : ''} class="input-field tabular-nums" /></div>
-            </div>
-            <div><label class="form-label">เบอร์โทรศัพท์</label><input name="phone" value="${escapeHtml(sp.phone || '')}" ${!isMgmt ? 'disabled' : ''} class="input-field" /></div>
-            <div><label class="form-label">ที่อยู่โชว์รูม</label><textarea name="address" rows="2" ${!isMgmt ? 'disabled' : ''} class="input-field">${escapeHtml(sp.address || '')}</textarea></div>
-            <div class="grid grid-cols-2 gap-3">
-              <div><label class="form-label">เกณฑ์แจ้งเตือนรถค้างสต็อก (วัน)</label><input type="number" name="agingThresholdDays" value="${sp.agingThresholdDays || 45}" ${!isMgmt ? 'disabled' : ''} class="input-field tabular-nums" /></div>
-              <div><label class="form-label">วันหมดอายุใบจองเริ่มต้น (วัน)</label><input type="number" name="reservationDefaultDays" value="${sp.reservationDefaultDays || 7}" ${!isMgmt ? 'disabled' : ''} class="input-field tabular-nums" /></div>
-            </div>
-            ${isMgmt ? `<div class="text-right pt-2"><button type="submit" class="btn-primary">บันทึกการตั้งค่า</button></div>` : ''}
-          </form>
-
-          <div class="card p-5 space-y-3 text-sm">
-            <h3 class="font-display font-semibold text-slate-900">สถานะการจัดเก็บรูปภาพ (Google Drive OAuth2)</h3>
-            <div class="p-4 rounded-xl border ${ds.configured ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}">
-              <div class="font-bold flex items-center gap-2">
-                <i data-lucide="${ds.configured ? 'cloud-check' : 'cloud-off'}" class="w-5 h-5"></i>
-                ${ds.configured ? 'เชื่อมต่อ Google Drive สำเร็จ' : 'โหมดสำรอง (MongoDB Binary Fallback)'}
+        <div class="space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <form id="shop-settings-form" class="card p-5 space-y-3 text-sm">
+              <h3 class="font-display font-semibold text-slate-900">ข้อมูลหัวเอกสาร A4 โชว์รูม BW MOTOR</h3>
+              <div><label class="form-label">ชื่อบริษัท / โชว์รูม</label><input name="shopName" value="${escapeHtml(sp.shopName)}" ${dis} class="input-field" /></div>
+              <div class="grid grid-cols-2 gap-3">
+                <div><label class="form-label">สาขา</label><input name="branchName" value="${escapeHtml(sp.branchName || '')}" ${dis} class="input-field" /></div>
+                <div><label class="form-label">เลขประจำตัวผู้เสียภาษี</label><input name="taxId" value="${escapeHtml(sp.taxId || '')}" ${dis} class="input-field tabular-nums" /></div>
               </div>
-              <p class="text-xs mt-1.5 leading-relaxed">${escapeHtml(ds.message)}</p>
-            </div>
-            <div class="text-xs text-slate-600 space-y-1.5 bg-slate-50 p-3.5 rounded-lg border border-slate-200 leading-relaxed">
-              <div class="font-semibold text-slate-800">โครงสร้างโฟลเดอร์อัตโนมัติบน Google Drive (ตรงตามชื่อช่องอัปโหลด):</div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/คลังรถ/{VIN}/รูปถ่ายรถ</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 1 ประเมินรับซื้อมือ 2/{DocNo}/รูปถ่ายสภาพรถรอบคัน-จุดตำหนิ</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 2 เตรียมรถและQC/{DocNo}/รูปก่อนเตรียมรถ</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 2 เตรียมรถและQC/{DocNo}/รูปหลังเตรียมรถ-QC</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 4 ส่งมอบรถ/{DocNo}/รูปถ่ายส่งมอบรถกับลูกค้า</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบงานศูนย์บริการ/{JobNo}/รูปก่อนซ่อม-แต่ง</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/ใบงานศูนย์บริการ/{JobNo}/รูปหลังซ่อม-QC</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/การเงินและบัญชี/{DocNo}/สลิปรับเงิน</code></div>
-              <div>• <code>${escapeHtml(ds.rootFolder)}/การเงินและบัญชี/{DocNo}/สลิปหลักฐานชำระเงิน</code></div>
+              <div><label class="form-label">เบอร์โทรศัพท์</label><input name="phone" value="${escapeHtml(sp.phone || '')}" ${dis} class="input-field" /></div>
+              <div><label class="form-label">ที่อยู่โชว์รูม</label><textarea name="address" rows="2" ${dis} class="input-field">${escapeHtml(sp.address || '')}</textarea></div>
+              <div class="grid grid-cols-2 gap-3">
+                <div><label class="form-label">เกณฑ์แจ้งเตือนรถค้างสต็อก (วัน)</label><input type="number" name="agingThresholdDays" value="${sp.agingThresholdDays || 45}" ${dis} class="input-field tabular-nums" /></div>
+                <div><label class="form-label">วันหมดอายุใบจองเริ่มต้น (วัน)</label><input type="number" name="reservationDefaultDays" value="${sp.reservationDefaultDays || 7}" ${dis} class="input-field tabular-nums" /></div>
+              </div>
+              ${isMgmt ? `<div class="text-right pt-2"><button type="submit" class="btn-primary">บันทึกการตั้งค่าร้าน</button></div>` : ''}
+            </form>
+
+            <div class="card p-5 space-y-3 text-sm">
+              <h3 class="font-display font-semibold text-slate-900">สถานะการจัดเก็บรูปภาพ (Google Drive OAuth2)</h3>
+              <div class="p-4 rounded-xl border ${ds.configured ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}">
+                <div class="font-bold flex items-center gap-2">
+                  <i data-lucide="${ds.configured ? 'cloud-check' : 'cloud-off'}" class="w-5 h-5"></i>
+                  ${ds.configured ? 'เชื่อมต่อ Google Drive สำเร็จ' : 'โหมดสำรอง (MongoDB Binary Fallback)'}
+                </div>
+                <p class="text-xs mt-1.5 leading-relaxed">${escapeHtml(ds.message)}</p>
+              </div>
+              <div class="text-xs text-slate-600 space-y-1.5 bg-slate-50 p-3.5 rounded-lg border border-slate-200 leading-relaxed">
+                <div class="font-semibold text-slate-800">โครงสร้างโฟลเดอร์อัตโนมัติบน Google Drive (ตรงตามชื่อช่องอัปโหลด):</div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/คลังรถ/{VIN}/รูปถ่ายรถ</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 1 ประเมินรับซื้อมือ 2/{DocNo}/รูปถ่ายสภาพรถรอบคัน-จุดตำหนิ</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 2 เตรียมรถและQC/{DocNo}/รูปก่อนเตรียมรถ</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 2 เตรียมรถและQC/{DocNo}/รูปหลังเตรียมรถ-QC</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบที่ 4 ส่งมอบรถ/{DocNo}/รูปถ่ายส่งมอบรถกับลูกค้า</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบงานศูนย์บริการ/{JobNo}/รูปก่อนซ่อม-แต่ง</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/ใบงานศูนย์บริการ/{JobNo}/รูปหลังซ่อม-QC</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/การเงินและบัญชี/{DocNo}/สลิปรับเงิน</code></div>
+                <div>• <code>${escapeHtml(ds.rootFolder)}/การเงินและบัญชี/{DocNo}/สลิปหลักฐานชำระเงิน</code></div>
+              </div>
             </div>
           </div>
+
+          <!-- ข้อมูลผู้ซื้อ-ผู้ขาย (เจ้าของโชว์รูม) -->
+          <form id="owner-party-form" class="card p-5 space-y-4 text-sm">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 class="font-display font-semibold text-slate-900">ข้อมูลผู้ซื้อ-ผู้ขาย (ข้อมูลเจ้าของโชว์รูม)</h3>
+                <p class="text-xs text-slate-500 mt-0.5">กำหนดข้อมูลเจ้าของโชว์รูมสำหรับใช้เป็นข้อมูลฝั่งผู้ซื้อ (รับซื้อรถเข้า) หรือฝั่งผู้ขาย (ขายรถออก) ในสัญญาซื้อขายและแบบคำขอโอน</p>
+              </div>
+              ${
+                isMgmt
+                  ? `<button type="button" id="btn-owner-read-sc" class="btn-secondary btn-sm text-[#1D4ED8] border-blue-200 hover:bg-blue-50">
+                      <i data-lucide="credit-card" class="w-4 h-4"></i> อ่านบัตรประชาชน
+                    </button>`
+                  : ''
+              }
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-6 gap-3">
+              <div>
+                <label class="form-label">คำนำหน้า</label>
+                <input name="op_prefix" list="op-prefix-list" value="${escapeHtml(op.prefix || '')}" ${dis} class="input-field" placeholder="นาย / นาง / นางสาว" />
+                <datalist id="op-prefix-list">
+                  <option value="นาย"></option>
+                  <option value="นาง"></option>
+                  <option value="นางสาว"></option>
+                </datalist>
+              </div>
+              <div class="sm:col-span-3">
+                <label class="form-label">ชื่อ-นามสกุล (เจ้าของโชว์รูม)</label>
+                <input name="op_fullName" value="${escapeHtml(op.fullName || '')}" ${dis} class="input-field" placeholder="กรอกชื่อ-นามสกุล" />
+              </div>
+              <div>
+                <label class="form-label">อายุ (ปี)</label>
+                <input type="number" name="op_age" min="0" max="130" value="${op.age ?? ''}" ${dis} class="input-field tabular-nums" placeholder="อายุ" />
+              </div>
+              <div>
+                <label class="form-label">สัญชาติ</label>
+                <input name="op_nationality" value="${escapeHtml(op.nationality || '')}" ${dis} class="input-field" placeholder="เช่น ไทย" />
+              </div>
+
+              <div class="sm:col-span-2">
+                <label class="form-label">เลขบัตรประจำตัวประชาชน</label>
+                <input name="op_idCardNo" value="${escapeHtml(op.idCardNo || '')}" ${dis} class="input-field tabular-nums" placeholder="เลขบัตรประชาชน 13 หลัก" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="form-label">บัตรออกให้โดย</label>
+                <input name="op_idCardIssuedBy" value="${escapeHtml(op.idCardIssuedBy || '')}" ${dis} class="input-field" placeholder="เช่น อำเภอเมือง / เขต..." />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="form-label">เบอร์โทรศัพท์</label>
+                <input name="op_phone" value="${escapeHtml(op.phone || '')}" ${dis} class="input-field tabular-nums" placeholder="08x-xxx-xxxx" />
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-100 space-y-3">
+              <div class="text-xs font-semibold text-slate-600">ที่อยู่เจ้าของโชว์รูม (ตามบัตรประชาชน / สำหรับสัญญาและใบคำขอโอน)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                <div>
+                  <label class="form-label">บ้านเลขที่</label>
+                  <input name="op_houseNo" value="${escapeHtml(oa.houseNo || '')}" ${dis} class="input-field" placeholder="บ้านเลขที่" />
+                </div>
+                <div>
+                  <label class="form-label">หมู่ที่</label>
+                  <input name="op_moo" value="${escapeHtml(oa.moo || '')}" ${dis} class="input-field" placeholder="หมู่ที่" />
+                </div>
+                <div class="col-span-2">
+                  <label class="form-label">ตรอก / ซอย</label>
+                  <input name="op_soi" value="${escapeHtml(oa.soi || '')}" ${dis} class="input-field" placeholder="ตรอก/ซอย" />
+                </div>
+                <div class="col-span-2">
+                  <label class="form-label">ถนน</label>
+                  <input name="op_road" value="${escapeHtml(oa.road || '')}" ${dis} class="input-field" placeholder="ถนน" />
+                </div>
+
+                <div class="col-span-2">
+                  <label class="form-label">ตำบล / แขวง</label>
+                  <input name="op_subDistrict" value="${escapeHtml(oa.subDistrict || '')}" ${dis} class="input-field" placeholder="ตำบล/แขวง" />
+                </div>
+                <div class="col-span-2">
+                  <label class="form-label">อำเภอ / เขต</label>
+                  <input name="op_district" value="${escapeHtml(oa.district || '')}" ${dis} class="input-field" placeholder="อำเภอ/เขต" />
+                </div>
+                <div class="col-span-2">
+                  <label class="form-label">จังหวัด</label>
+                  <input name="op_province" value="${escapeHtml(oa.province || '')}" ${dis} class="input-field" placeholder="จังหวัด" />
+                </div>
+              </div>
+
+              <div>
+                <label class="form-label">สถานที่ทำสัญญา (จัดทำขึ้น ณ ...)</label>
+                <input name="op_contractPlace" value="${escapeHtml(op.contractPlace || '')}" ${dis} class="input-field" placeholder="เช่น โชว์รูม บีดับบลิว มอเตอร์ (BW MOTOR)" />
+              </div>
+            </div>
+
+            ${
+              isMgmt
+                ? `<div class="text-right pt-2 border-t border-slate-100">
+                    <button type="submit" class="btn-primary">บันทึกข้อมูลผู้ซื้อ-ผู้ขาย</button>
+                  </div>`
+                : ''
+            }
+          </form>
         </div>
       `;
+
       dataBox.querySelector('#shop-settings-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
           const r = await api.put('/api/settings', Object.fromEntries(new FormData(e.target)));
+          toast(r.message);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      const ownerForm = dataBox.querySelector('#owner-party-form');
+      const ownerReadBtn = dataBox.querySelector('#btn-owner-read-sc');
+      if (ownerReadBtn && ownerForm) {
+        ownerReadBtn.addEventListener('click', async () => {
+          ownerReadBtn.disabled = true;
+          try {
+            const card = await readThaiIdCard();
+            const set = (name, val) => {
+              const el = ownerForm.querySelector(`[name="${name}"]`);
+              if (el && val !== undefined && val !== null) el.value = val;
+            };
+            set('op_prefix', card.prefix || '');
+            set('op_fullName', card.nameWithoutPrefix || card.fullName || '');
+            if (card.age !== null && card.age !== undefined) set('op_age', card.age);
+            set('op_nationality', card.nationality || 'ไทย');
+            if (card.citizenId) set('op_idCardNo', card.citizenId);
+            if (card.idCardIssuedBy) set('op_idCardIssuedBy', card.idCardIssuedBy);
+            const ad = card.addressDetail || {};
+            set('op_houseNo', ad.houseNo || '');
+            set('op_moo', ad.moo || '');
+            set('op_soi', ad.soi || '');
+            set('op_road', ad.road || '');
+            set('op_subDistrict', ad.subDistrict || '');
+            set('op_district', ad.district || '');
+            set('op_province', ad.province || '');
+            toast('อ่านข้อมูลบัตรประชาชนเจ้าของโชว์รูมสำเร็จ กดบันทึกเพื่อจัดเก็บได้เลย', 'success');
+          } catch (err) {
+            toast(err.message || 'ไม่สามารถอ่านบัตรประชาชนได้', 'error');
+          } finally {
+            ownerReadBtn.disabled = false;
+          }
+        });
+      }
+
+      ownerForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const ageRaw = String(fd.get('op_age') || '').trim();
+        const ownerParty = {
+          prefix: String(fd.get('op_prefix') || '').trim(),
+          fullName: String(fd.get('op_fullName') || '').trim(),
+          age: ageRaw !== '' ? Number(ageRaw) : null,
+          nationality: String(fd.get('op_nationality') || '').trim(),
+          idCardNo: String(fd.get('op_idCardNo') || '').trim(),
+          idCardIssuedBy: String(fd.get('op_idCardIssuedBy') || '').trim(),
+          phone: String(fd.get('op_phone') || '').trim(),
+          contractPlace: String(fd.get('op_contractPlace') || '').trim(),
+          addressDetail: {
+            houseNo: String(fd.get('op_houseNo') || '').trim(),
+            moo: String(fd.get('op_moo') || '').trim(),
+            soi: String(fd.get('op_soi') || '').trim(),
+            road: String(fd.get('op_road') || '').trim(),
+            subDistrict: String(fd.get('op_subDistrict') || '').trim(),
+            district: String(fd.get('op_district') || '').trim(),
+            province: String(fd.get('op_province') || '').trim(),
+          },
+        };
+        try {
+          const r = await api.put('/api/settings', { ownerParty });
           toast(r.message);
         } catch (err) {
           toast(err.message, 'error');

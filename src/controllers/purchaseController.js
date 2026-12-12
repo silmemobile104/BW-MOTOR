@@ -97,11 +97,12 @@ async function getPurchase(req, res, next) {
   try {
     const doc = await PurchaseAppraisal.findById(req.params.id)
       .populate('supplierId')
+      .populate('sellerInfo.customerId')
       .populate('vehicleInfo.modelId')
       .populate('inspectedBy', 'fullName role')
       .populate('approvedBy', 'fullName role')
       .populate('createdBy', 'fullName role')
-      .populate('linkedVehicleId', 'vin engineNo status licensePlate')
+      .populate('linkedVehicleId', 'vin engineNo status licensePlate licenseProvince brand color year modelSnapshot')
       .lean();
     if (!doc) throw createError(404, 'ไม่พบเอกสารใบที่ 1 / ใบสั่งซื้อ');
     if (req.user.role === 'SALES' && doc.docType !== 'USED_APPRAISAL') {
@@ -378,9 +379,14 @@ async function receivePurchase(req, res, next) {
     let apTotal = 0;
 
     if (doc.docType === 'USED_APPRAISAL') {
-      const { vin, engineNo, mileage, licensePlate, sellingPrice, color, year } = req.body;
+      const { vin, engineNo, mileage, licensePlate, licenseProvince, sellingPrice, color, year } = req.body;
       const finalVin = String(vin || doc.vehicleInfo.vin || '').trim().toUpperCase();
       const finalEngine = String(engineNo || doc.vehicleInfo.engineNo || '').trim().toUpperCase();
+      const finalPlate = licensePlate !== undefined ? String(licensePlate).trim() : doc.vehicleInfo.licensePlate || '';
+      const finalProvince =
+        licenseProvince !== undefined
+          ? String(licenseProvince).trim()
+          : doc.vehicleInfo.licenseProvince || '';
 
       if (!finalVin || !finalEngine) {
         throw createError(400, 'กรุณาระบุเลขตัวถัง (VIN) และเลขเครื่องยนต์ให้ครบก่อนรับรถเข้าคลัง');
@@ -407,7 +413,8 @@ async function receivePurchase(req, res, next) {
           year: Number(year || doc.vehicleInfo.year || new Date().getFullYear()),
           condition: 'USED',
           mileage: Number(mileage ?? doc.vehicleInfo.mileage ?? 0),
-          licensePlate: licensePlate || doc.vehicleInfo.licensePlate || '',
+          licensePlate: finalPlate,
+          licenseProvince: finalProvince,
           status: 'IN_PREP',
           sourceAppraisalId: doc._id,
           receivedAt: new Date(),
@@ -427,6 +434,8 @@ async function receivePurchase(req, res, next) {
         await vehicle.save();
       }
 
+      doc.vehicleInfo.licensePlate = finalPlate;
+      doc.vehicleInfo.licenseProvince = finalProvince;
       doc.linkedVehicleId = vehicle._id;
       doc.receivedStatus = 'RECEIVED';
       await doc.save();

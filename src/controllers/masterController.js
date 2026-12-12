@@ -489,21 +489,68 @@ async function updateSettings(req, res, next) {
       address,
       agingThresholdDays,
       reservationDefaultDays,
+      ownerParty,
     } = req.body;
+
+    const setPayload = {};
+    if (shopName !== undefined) setPayload.shopName = shopName;
+    if (branchName !== undefined) setPayload.branchName = branchName;
+    if (taxId !== undefined) setPayload.taxId = taxId;
+    if (phone !== undefined) setPayload.phone = phone;
+    if (address !== undefined) setPayload.address = address;
+    if (agingThresholdDays !== undefined) {
+      setPayload.agingThresholdDays = Number(agingThresholdDays) || 45;
+    }
+    if (reservationDefaultDays !== undefined) {
+      setPayload.reservationDefaultDays = Number(reservationDefaultDays) || 7;
+    }
+
+    if (ownerParty && typeof ownerParty === 'object') {
+      const addr = ownerParty.addressDetail && typeof ownerParty.addressDetail === 'object'
+        ? ownerParty.addressDetail
+        : {};
+      const parsedAge =
+        ownerParty.age !== undefined &&
+        ownerParty.age !== null &&
+        ownerParty.age !== '' &&
+        !Number.isNaN(Number(ownerParty.age))
+          ? Number(ownerParty.age)
+          : null;
+
+      setPayload.ownerParty = {
+        prefix: String(ownerParty.prefix || '').trim(),
+        fullName: String(ownerParty.fullName || '').trim(),
+        age: parsedAge,
+        nationality: String(ownerParty.nationality || '').trim(),
+        idCardNo: String(ownerParty.idCardNo || '').trim(),
+        idCardIssuedBy: String(ownerParty.idCardIssuedBy || '').trim(),
+        phone: String(ownerParty.phone || '').trim(),
+        contractPlace: String(ownerParty.contractPlace || '').trim(),
+        addressDetail: {
+          houseNo: String(addr.houseNo || '').trim(),
+          moo: String(addr.moo || '').trim(),
+          soi: String(addr.soi || '').trim(),
+          road: String(addr.road || '').trim(),
+          subDistrict: String(addr.subDistrict || '').trim(),
+          district: String(addr.district || '').trim(),
+          province: String(addr.province || '').trim(),
+        },
+      };
+    }
+
+    const setOnInsertPayload = {};
+    for (const [k, v] of Object.entries(DEFAULT_SHOP_PROFILE)) {
+      if (setPayload[k] === undefined) setOnInsertPayload[k] = v;
+    }
+
+    const updateDoc = { $set: setPayload };
+    if (Object.keys(setOnInsertPayload).length) {
+      updateDoc.$setOnInsert = setOnInsertPayload;
+    }
 
     const updated = await Setting.findOneAndUpdate(
       { key: 'SHOP_PROFILE' },
-      {
-        $set: {
-          shopName,
-          branchName,
-          taxId,
-          phone,
-          address,
-          agingThresholdDays: Number(agingThresholdDays) || 45,
-          reservationDefaultDays: Number(reservationDefaultDays) || 7,
-        },
-      },
+      updateDoc,
       { upsert: true, new: true, runValidators: true }
     );
 
@@ -517,7 +564,9 @@ async function updateSettings(req, res, next) {
 
     res.json({
       success: true,
-      message: 'บันทึกการตั้งค่าโชว์รูมเรียบร้อยแล้ว',
+      message: ownerParty && shopName === undefined
+        ? 'บันทึกข้อมูลผู้ซื้อ-ผู้ขาย (เจ้าของโชว์รูม) เรียบร้อยแล้ว'
+        : 'บันทึกการตั้งค่าโชว์รูมเรียบร้อยแล้ว',
       data: { shopProfile: updated, driveStatus: getDriveStatus() },
     });
   } catch (err) {

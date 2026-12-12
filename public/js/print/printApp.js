@@ -12,14 +12,19 @@ import {
   CHECKLIST_STATUS_LABELS,
   CLAIM_CATEGORY_LABELS,
 } from '../utils/format.js';
+import { parseThaiAddress, calcAgeFromIso } from '../utils/smartcard.js';
 
 const params = new URLSearchParams(window.location.search);
 const docType = (params.get('type') || '').toUpperCase();
 const docId = params.get('id') || '';
+const sourceType = (params.get('source') || '').toUpperCase();
 let copyMode = params.get('copy') === '1' ? 'COPY' : 'ORIGINAL';
+let autoFillEnabled = Boolean(docId && sourceType);
+let openTransferMode = params.get('openTransfer') === '1';
 
 let shop = null;
 let currentData = null;
+let transferFormData = null;
 
 function headerBlock({ title, subtitle, docNo, date, showCopy = false }) {
   return `
@@ -144,8 +149,6 @@ function renderAppraisal(d) {
           ${
             showCost
               ? `
-            <tr><td>ราคาตลาดเทียบเคียง</td><td class="text-right">${fmtMoney(d.marketComparePrice)}</td></tr>
-            <tr><td>เพดานรับซื้อสูงสุด</td><td class="text-right">${fmtMoney(d.maxBuyPrice)}</td></tr>
             <tr class="grand-row"><td>ราคาขออนุมัติซื้อเข้า</td><td class="text-right">${fmtMoney(d.requestedBuyPrice)}</td></tr>
           `
               : ''
@@ -737,8 +740,649 @@ function renderServiceJob(j) {
   `;
 }
 
+const THAI_MONTHS_FULL = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
+
+const MANUAL_GEAR_RX =
+  /\b(wave|super\s*cub|finn|exciter|r15|r3|mt-?15|mt-?03|cbr|cb\s?\d|crf|rebel|monkey|dax|ct\s?125|msx|grom|pg-?1|xsr|wr\s?155)\b/i;
+
+function getThaiDateParts(dateVal) {
+  if (!dateVal) return { day: '', month: '', yearBE: '', full: '' };
+  const d = new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return { day: '', month: '', yearBE: '', full: '' };
+  const day = String(d.getDate());
+  const month = THAI_MONTHS_FULL[d.getMonth()] || '';
+  const yearBE = String(d.getFullYear() + 543);
+  return { day, month, yearBE, full: `${day} ${month} ${yearBE}` };
+}
+
+function inferGearType(modelText = '') {
+  const txt = String(modelText || '').trim();
+  if (!txt) return '';
+  return MANUAL_GEAR_RX.test(txt) ? 'ธรรมดา' : 'อัตโนมัติ';
+}
+
+function hasAnyAddress(addr = {}) {
+  return Boolean(
+    addr &&
+      (addr.houseNo ||
+        addr.moo ||
+        addr.soi ||
+        addr.road ||
+        addr.subDistrict ||
+        addr.district ||
+        addr.province)
+  );
+}
+
+function emptyParty() {
+  return {
+    displayName: '',
+    age: '',
+    nationality: '',
+    idCardOrTaxId: '',
+    idCardIssuedBy: '',
+    phone: '',
+    addressDetail: {
+      houseNo: '',
+      moo: '',
+      soi: '',
+      road: '',
+      subDistrict: '',
+      district: '',
+      province: '',
+    },
+  };
+}
+
+function buildOwnerParty(shopProfile = {}) {
+  const op = shopProfile.ownerParty || {};
+  const shopName = String(shopProfile.shopName || '').trim();
+  const ownerFull = `${op.prefix || ''}${op.fullName || ''}`.trim();
+  const displayName = ownerFull || shopName;
+  const addr = hasAnyAddress(op.addressDetail)
+    ? op.addressDetail
+    : parseThaiAddress(shopProfile.address || '');
+
+  return {
+    displayName,
+    age: op.age !== undefined && op.age !== null && op.age !== '' ? String(op.age) : '',
+    nationality: op.nationality || (ownerFull ? 'ไทย' : ''),
+    idCardOrTaxId: op.idCardNo || shopProfile.taxId || '',
+    idCardIssuedBy: op.idCardIssuedBy || '',
+    phone: op.phone || shopProfile.phone || '',
+    contractPlace:
+      op.contractPlace ||
+      [shopProfile.shopName, shopProfile.branchName].filter(Boolean).join(' ').trim(),
+    addressDetail: {
+      houseNo: addr.houseNo || '',
+      moo: addr.moo || '',
+      soi: addr.soi || '',
+      road: addr.road || '',
+      subDistrict: addr.subDistrict || '',
+      district: addr.district || '',
+      province: addr.province || '',
+    },
+  };
+}
+
+function buildCustomerParty(cust = {}, fallbackName = '', fallbackIdCard = '') {
+  const displayName = String(cust?.fullName || fallbackName || '').trim();
+  const ageVal = cust?.birthdate ? calcAgeFromIso(cust.birthdate) : null;
+  const addr = parseThaiAddress(cust?.address || '');
+  return {
+    displayName,
+    age: ageVal !== null ? String(ageVal) : '',
+    nationality: cust?.customerType === 'COMPANY' ? '' : displayName ? 'ไทย' : '',
+    idCardOrTaxId: String(cust?.idCardOrTaxId || fallbackIdCard || '').trim(),
+    idCardIssuedBy: '',
+    phone: String(cust?.phone || '').trim(),
+    addressDetail: addr,
+  };
+}
+
+function buildPurchaseSellerParty(doc = {}) {
+  const si = doc.sellerInfo || {};
+  const linkedCust = si.customerId && typeof si.customerId === 'object' ? si.customerId : {};
+  const sup = doc.supplierId || {};
+  const isUsed = doc.docType === 'USED_APPRAISAL';
+  const displayName = String(
+    (isUsed ? si.name || linkedCust.fullName : sup.name) || si.name || linkedCust.fullName || sup.name || ''
+  ).trim();
+  const rawAddr =
+    (isUsed
+      ? si.address || linkedCust.address || sup.address
+      : sup.address || si.address || linkedCust.address) || '';
+  const addr = parseThaiAddress(rawAddr);
+  const birth = si.birthdate || linkedCust.birthdate || '';
+  const ageVal = birth ? calcAgeFromIso(birth) : null;
+  return {
+    displayName,
+    age: ageVal !== null ? String(ageVal) : '',
+    nationality: isUsed && displayName ? 'ไทย' : '',
+    idCardOrTaxId: String(
+      (isUsed ? si.idCard || linkedCust.idCardOrTaxId : sup.taxId) ||
+        si.idCard ||
+        linkedCust.idCardOrTaxId ||
+        sup.taxId ||
+        ''
+    ).trim(),
+    idCardIssuedBy: '',
+    phone: String(
+      (isUsed ? si.phone || linkedCust.phone : sup.phone) || si.phone || linkedCust.phone || sup.phone || ''
+    ).trim(),
+    addressDetail: addr,
+  };
+}
+
+function buildTransferFormData(src, data, shopProfile) {
+  if (!src || !data) return null;
+  const owner = buildOwnerParty(shopProfile || {});
+  const shopDisplay = [shopProfile?.shopName, shopProfile?.branchName].filter(Boolean).join(' ').trim();
+
+  if (src === 'PURCHASE') {
+    const lv = data.linkedVehicleId && typeof data.linkedVehicleId === 'object' ? data.linkedVehicleId : null;
+    const vi = data.vehicleInfo || {};
+    const firstItem = (data.items || [])[0] || {};
+    const modelName = lv
+      ? [lv.modelSnapshot?.modelName, lv.modelSnapshot?.subModel].filter(Boolean).join(' ').trim()
+      : [vi.modelName, vi.subModel].filter(Boolean).join(' ').trim() || firstItem.modelSnapshot || firstItem.name || '';
+    const brand = lv?.brand || vi.brand || firstItem.brand || '';
+    const priceRaw =
+      data.docType === 'USED_APPRAISAL'
+        ? data.requestedBuyPrice !== undefined
+          ? data.requestedBuyPrice
+          : data.totalAmount
+        : data.totalAmount;
+    const hasPrice = priceRaw !== undefined && priceRaw !== null && Number(priceRaw) > 0;
+
+    return {
+      source: 'PURCHASE',
+      docNo: data.docNo || '',
+      date: getThaiDateParts(data.receivedAt || data.approvedAt || data.createdAt),
+      contractPlace: owner.contractPlace || shopDisplay,
+      companyName: shopDisplay,
+      companyTaxId: shopProfile?.taxId || '',
+      seller: buildPurchaseSellerParty(data),
+      buyer: owner,
+      applicantName: owner.displayName,
+      vehicle: {
+        type: 'รถจักรยานยนต์',
+        brand,
+        model: modelName,
+        year: lv?.year || vi.year ? String(lv?.year || vi.year) : '',
+        gear: inferGearType(modelName),
+        color: lv?.color || vi.color || firstItem.color || '',
+        licensePlate: lv?.licensePlate || vi.licensePlate || '',
+        licenseProvince: lv?.licenseProvince || vi.licenseProvince || '',
+        engineNo: lv?.engineNo || vi.engineNo || '',
+        vin: lv?.vin || vi.vin || '',
+        engineType: 'เบนซิน',
+      },
+      payment: {
+        hasPrice,
+        price: hasPrice ? Number(priceRaw) : 0,
+        priceText: hasPrice ? bahtText(Number(priceRaw)) : '',
+        isCash: false,
+        isTransfer: false,
+        isCheque: false,
+        isFinance: false,
+        financeCompanyName: '',
+      },
+    };
+  }
+
+  // SALE or DELIVERY
+  const isDelivery = src === 'DELIVERY';
+  const deal = isDelivery ? data.salesDealId || {} : data;
+  const v = data.vehicleId && typeof data.vehicleId === 'object' ? data.vehicleId : {};
+  const cust = data.customerId && typeof data.customerId === 'object' ? data.customerId : {};
+  const modelName = [v.modelSnapshot?.modelName, v.modelSnapshot?.subModel].filter(Boolean).join(' ').trim();
+
+  const accSum = (deal.bundledAccessories || []).reduce(
+    (s, a) => s + Number(a.qty || 0) * Number(a.unitPrice || 0),
+    0
+  );
+  const netPrice = Math.max(
+    0,
+    Number(deal.vehiclePrice || 0) + accSum - Number(deal.discountAmount || 0)
+  );
+  const hasPrice = netPrice > 0;
+
+  const payments = Array.isArray(deal.payments) ? deal.payments : [];
+  const methods = new Set(payments.map((p) => p.method));
+  const isFinance = deal.saleType === 'FINANCE';
+  const financeCompanyName = deal.financeInfo?.financeCompanyId?.name || '';
+  const isCheque = methods.has('CHEQUE');
+  const isTransfer = methods.has('TRANSFER') || methods.has('QR');
+  const isCash = !isFinance && !isCheque && (!isTransfer || methods.has('CASH'));
+
+  return {
+    source: src,
+    docNo: data.docNo || deal.docNo || '',
+    date: getThaiDateParts(isDelivery ? data.deliveryDate || data.createdAt : deal.verifiedAt || deal.createdAt),
+    contractPlace: owner.contractPlace || shopDisplay,
+    companyName: shopDisplay,
+    companyTaxId: shopProfile?.taxId || '',
+    seller: owner,
+    buyer: buildCustomerParty(cust, data.receiverName, data.receiverIdCard),
+    applicantName: owner.displayName,
+    vehicle: {
+      type: 'รถจักรยานยนต์',
+      brand: v.brand || '',
+      model: modelName,
+      year: v.year ? String(v.year) : '',
+      gear: inferGearType(modelName),
+      color: v.color || '',
+      licensePlate: v.licensePlate || '',
+      licenseProvince: v.licenseProvince || '',
+      engineNo: v.engineNo || '',
+      vin: v.vin || '',
+      engineType: 'เบนซิน',
+    },
+    payment: {
+      hasPrice,
+      price: netPrice,
+      priceText: hasPrice ? bahtText(netPrice) : '',
+      isCash,
+      isTransfer,
+      isCheque,
+      isFinance,
+      financeCompanyName,
+    },
+  };
+}
+
+function dot(flexGrow = 1, value = '', { fixedWidth = '', left = false, small = false } = {}) {
+  const txt = value !== undefined && value !== null ? String(value).trim() : '';
+  const cls = ['dot-fill', left ? 'left' : '', small || txt.length > 26 ? 'sm-text' : '']
+    .filter(Boolean)
+    .join(' ');
+  const style = fixedWidth
+    ? `flex:0 0 ${fixedWidth}; width:${fixedWidth};`
+    : `flex:${flexGrow} 1 0;`;
+  return `<span class="${cls}" style="${style}">${txt ? escapeHtml(txt) : '&nbsp;'}</span>`;
+}
+
+// 8. สัญญาซื้อขายรถจักรยานยนต์ (1 หน้า A4 ตรงตามต้นฉบับ — รองรับทั้งกรอกอัตโนมัติและแบบเปล่า)
+function renderBlankSaleContract(breakBefore = false, formData = null) {
+  const d = autoFillEnabled ? formData : null;
+  const seller = d?.seller || emptyParty();
+  const buyer = d?.buyer || emptyParty();
+  const sa = seller.addressDetail || {};
+  const ba = buyer.addressDetail || {};
+  const v = d?.vehicle || {};
+  const pay = d?.payment || {};
+  const dt = d?.date || {};
+  const chk = (on) => `<span class="chk-box">${on ? '✓' : '&nbsp;'}</span>`;
+
+  return `
+    <div class="a4-subpage blank-contract ${breakBefore ? 'a4-page-break-before' : ''}">
+      <div class="bc-title">สัญญาซื้อขายรถจักรยานยนต์</div>
+
+      <div class="bc-row">
+        <span>สัญญาฉบับนี้จัดทำขึ้น ณ</span>${dot(2.3, d?.contractPlace || '')}
+        <span>เมื่อวันที่</span>${dot(1.1, dt.full || '')}
+      </div>
+
+      <div class="bc-row bc-indent" style="margin-top: 8px;">
+        <span>${seller.displayName ? 'ระหว่าง' : 'ระหว่าง นาย / นาง / นางสาว'}</span>${dot(2.2, seller.displayName)}
+        <span>อายุ</span>${dot(0.55, seller.age)}
+        <span>อาศัยอยู่บ้านเลขที่</span>${dot(0.8, sa.houseNo)}
+      </div>
+      <div class="bc-row">
+        <span>ตรอก/ซอย</span>${dot(1.0, sa.soi)}
+        <span>ถนน</span>${dot(1.0, sa.road)}
+        <span>ตำบล/แขวง</span>${dot(1.0, sa.subDistrict)}
+        <span>อำเภอ/เขต</span>${dot(1.0, sa.district)}
+      </div>
+      <div class="bc-row">
+        <span>จังหวัด</span>${dot(1.0, sa.province)}
+        <span>บัตรประจำตัวประชาชนเลขที่</span>${dot(1.2, seller.idCardOrTaxId)}
+        <span>ออกให้โดย</span>${dot(1.2, seller.idCardIssuedBy)}
+        <span>ซึ่ง</span>
+      </div>
+      <div class="bc-line-plain">ต่อไปในสัญญาจะเรียกว่า “ผู้ขาย”</div>
+
+      <div class="bc-row bc-indent" style="margin-top: 4px;">
+        <span>${buyer.displayName ? 'ฝ่ายหนึ่งกับ' : 'ฝ่ายหนึ่งกับ นาย / นาง / นางสาว'}</span>${dot(2.1, buyer.displayName)}
+        <span>อายุ</span>${dot(0.55, buyer.age)}
+        <span>อาศัยอยู่บ้านเลขที่</span>${dot(0.8, ba.houseNo)}
+      </div>
+      <div class="bc-row">
+        <span>ตรอก/ซอย</span>${dot(1.0, ba.soi)}
+        <span>ถนน</span>${dot(1.0, ba.road)}
+        <span>ตำบล/แขวง</span>${dot(1.0, ba.subDistrict)}
+        <span>อำเภอ/เขต</span>${dot(1.0, ba.district)}
+      </div>
+      <div class="bc-row">
+        <span>จังหวัด</span>${dot(1.0, ba.province)}
+        <span>บัตรประจำตัวประชาชนเลขที่</span>${dot(1.2, buyer.idCardOrTaxId)}
+        <span>ออกให้โดย</span>${dot(1.2, buyer.idCardIssuedBy)}
+        <span>ซึ่ง</span>
+      </div>
+      <div class="bc-line-plain">ต่อไปในสัญญาจะเรียกว่า “ผู้ซื้อ” ฝ่ายหนึ่ง</div>
+
+      <div class="bc-para" style="margin-top: 6px;">คู่สัญญาทั้งสองฝ่ายตกลงเงื่อนไขสัญญากันไว้ โดยมีรายละเอียดดังนี้</div>
+
+      <div class="bc-row bc-indent" style="margin-top: 4px;">
+        <span>ข้อ 1. ผู้ซื้อตกลงซื้อ และผู้ขายตกลงขายรถจักรยานยนต์ ประเภท</span>${dot(1.2, v.type || '')}
+        <span>ยี่ห้อ</span>${dot(1.2, v.brand || '')}
+      </div>
+      <div class="bc-row">
+        <span>รุ่น</span>${dot(1.1, v.model || '')}
+        <span>ปี</span>${dot(0.55, v.year || '')}
+        <span>เกียร์</span>${dot(0.8, v.gear || '')}
+        <span>สี</span>${dot(0.85, v.color || '')}
+        <span>หมายเลขทะเบียน</span>${dot(1.3, [v.licensePlate, v.licenseProvince].filter(Boolean).join(' '))}
+      </div>
+      <div class="bc-row">
+        <span>หมายเลขเครื่อง</span>${dot(1.2, v.engineNo || '')}
+        <span>หมายเลขตัวถังรถจักรยานยนต์</span>${dot(1.5, v.vin || '')}
+      </div>
+      <div class="bc-line-plain">
+        ทั้งนี้ รายละเอียดของรถจักรยานยนต์ปรากฏตามสมุดคู่มือทะเบียนรถจักรยานยนต์แนบท้ายสัญญา และถือเป็นส่วนหนึ่งของสัญญานี้
+      </div>
+
+      <div class="bc-row bc-indent" style="margin-top: 8px;">
+        <span>ข้อ 2. คู่สัญญาทั้งสองฝ่ายตกลงซื้อขายรถจักรยานยนต์คันดังกล่าว ในราคาทั้งสิ้น</span>${dot(1.3, pay.hasPrice ? fmtMoney(pay.price) : '')}
+        <span>บาท</span>
+      </div>
+      <div class="bc-row">
+        <span>(</span>${dot(1.7, pay.hasPrice ? pay.priceText : '')}<span>) ผู้ซื้อได้ชำระเงินทั้งหมดในวันทำสัญญาฉบับนี้แล้ว ชำระโดย</span>
+      </div>
+      <div class="bc-row">
+        <span>${chk(pay.isCash)}เงินสด</span>
+        <span style="margin-left:6px;">${chk(pay.isCheque)}เช็ค ธนาคาร</span>${dot(1.1, '')}
+        <span>สาขา</span>${dot(1.0, '')}
+        <span>เลขที่เช็ค</span>${dot(1.0, '')}
+      </div>
+      ${
+        pay.isFinance || pay.isTransfer
+          ? `<div class="bc-finance-note">
+              ${
+                pay.isFinance
+                  ? `${chk(true)} ชำระผ่านบริษัทไฟแนนซ์: <strong>${escapeHtml(pay.financeCompanyName || '-')}</strong>`
+                  : `${chk(true)} โอนเงินผ่านบัญชีธนาคาร / QR PromptPay`
+              }
+              ${d?.companyName ? ` • อ้างอิง ${escapeHtml(d.companyName)} (${escapeHtml(d.docNo || '-')})` : ''}
+            </div>`
+          : ''
+      }
+
+      <div class="bc-para" style="margin-top: 8px;">
+        ข้อ 3. ผู้ขายได้ทำการส่งมอบรถให้กับผู้ซื้อแล้ว ในสภาพเรียบร้อยตรงตามวัตถุประสงค์ของผู้ซื้อทุกประการ และให้ถือว่ากรรมสิทธิ์ในรถจักรยานยนต์ได้โอนให้กับผู้ซื้อเรียบร้อยแล้วในวันทำสัญญานี้
+      </div>
+
+      <div class="bc-para" style="margin-top: 6px;">
+        ข้อ 4. ผู้ซื้อตกลงจะดำเนินการเปลี่ยนแปลงชื่อเจ้าของรถจักรยานยนต์ในสมุดคู่มือทะเบียนรถจักรยานยนต์ด้วยค่าใช้จ่ายของผู้ซื้อเองทั้งสิ้น โดยผู้ขายได้จัดทำหนังสือมอบอำนาจ และเอกสารที่เกี่ยวข้องกับการดำเนินการดังกล่าวมอบให้ผู้ซื้อเรียบร้อยแล้วในวันทำสัญญานี้
+      </div>
+
+      <div class="bc-para" style="margin-top: 6px;">
+        ทั้งนี้ ในระหว่างที่ผู้ซื้อดำเนินการตามวรรคแรก หากผู้ซื้อกระทำการใดๆ หรือยินยอมให้บุคคลภายนอกกระทำการใดๆ ที่มีผลให้ผู้ขายได้รับความเดือดร้อน หรือได้รับความเสียหาย ผู้ขายมีสิทธิที่จะเรียกค่าเสียหายจากผู้ซื้อได้ทันที
+      </div>
+
+      <div class="bc-para" style="margin-top: 4px;">
+        สัญญานี้ทำขึ้นเป็นสองฉบับ มีข้อความถูกต้องตรงกัน ทั้งสองฝ่ายได้ทราบและเข้าใจข้อความโดยตลอดดีแล้ว เห็นว่าตรงตามเจตนาของตน จึงได้ลงลายมือชื่อ ไว้เป็นสำคัญต่อหน้าพยาน และต่างยึดถือไว้ฝ่ายละฉบับ ฉบับนี้สำหรับ${dot(0, '', { fixedWidth: '115px' })}
+      </div>
+
+      <div class="bc-sig-grid">
+        <div class="bc-sig-item">
+          <div>ลงชื่อ.......................................................(ผู้ขาย)</div>
+          <div>(${escapeHtml(seller.displayName || '...........................................................')})</div>
+        </div>
+        <div class="bc-sig-item">
+          <div>ลงชื่อ.......................................................(ผู้ซื้อ)</div>
+          <div>(${escapeHtml(buyer.displayName || '...........................................................')})</div>
+        </div>
+        <div class="bc-sig-item">
+          <div>ลงชื่อ.......................................................(พยาน)</div>
+          <div>(...........................................................)</div>
+        </div>
+        <div class="bc-sig-item">
+          <div>ลงชื่อ.......................................................(พยาน)</div>
+          <div>(...........................................................)</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// 9. แบบคำขอโอนและรับโอน กรมการขนส่งทางบก ขส.บ. 10 ท.-11-ท. (2 หน้า A4 หน้า-หลัง — รองรับกรอกอัตโนมัติ / โอนลอย / แบบเปล่า)
+function renderBlankDltTransfer(breakBeforePage1 = false, formData = null) {
+  const d = autoFillEnabled ? formData : null;
+  const seller = d?.seller || emptyParty();
+  const buyer = d && !openTransferMode ? d.buyer || emptyParty() : emptyParty();
+  const sa = seller.addressDetail || {};
+  const ba = buyer.addressDetail || {};
+  const v = d?.vehicle || {};
+  const pay = d && !openTransferMode ? d.payment || {} : {};
+  const dt = d?.date || {};
+  const applicantName = d?.applicantName || '';
+
+  const page1 = `
+    <div class="a4-subpage blank-dlt ${breakBeforePage1 ? 'a4-page-break-before' : ''}">
+      <div class="dlt-top-area">
+        <div class="dlt-center-head">
+          <div class="dlt-dept">กรมการขนส่งทางบก</div>
+          <div class="dlt-form-title">แบบคำขอโอนและรับโอน</div>
+        </div>
+        <div class="dlt-recv-box">
+          <div class="dlt-row"><span>คำขอที่</span>${dot(1)}</div>
+          <div class="dlt-row"><span>รับวันที่</span>${dot(1)}</div>
+          <div class="dlt-row"><span>ผู้รับ</span>${dot(1)}</div>
+        </div>
+      </div>
+
+      <div class="dlt-date-line">
+        <span>วันที่</span>${dot(0, dt.day || '', { fixedWidth: '56px' })}
+        <span>เดือน</span>${dot(0, dt.month || '', { fixedWidth: '120px' })}
+        <span>พ.ศ.</span>${dot(0, dt.yearBE || '', { fixedWidth: '72px' })}
+      </div>
+
+      <div style="font-weight:700; margin-bottom:4px;">เรียน นายทะเบียน</div>
+
+      <!-- ส่วนผู้โอน -->
+      <div class="dlt-row dlt-indent">
+        <span>ข้าพเจ้าผู้โอนชื่อ</span>${dot(2.4, seller.displayName)}
+        <span>อายุ</span>${dot(0.45, seller.age)}
+        <span>ปี สัญชาติ</span>${dot(0.75, seller.nationality)}
+      </div>
+      <div class="dlt-row">
+        <span>อยู่บ้านเลขที่</span>${dot(0.8, sa.houseNo)}
+        <span>หมู่ที่</span>${dot(0.45, sa.moo)}
+        <span>ซอย</span>${dot(1.3, sa.soi)}
+        <span>ถนน</span>${dot(1.3, sa.road)}
+      </div>
+      <div class="dlt-row">
+        <span>ตำบล/แขวง</span>${dot(1.1, sa.subDistrict)}
+        <span>อำเภอ/เขต</span>${dot(1.1, sa.district)}
+        <span>จังหวัด</span>${dot(1.0, sa.province)}
+      </div>
+      <div class="dlt-row">
+        <span>โทรศัพท์</span>${dot(0, seller.phone, { fixedWidth: '185px' })}
+      </div>
+
+      <!-- ส่วนผู้รับโอน -->
+      <div class="dlt-row dlt-indent dlt-section-gap">
+        <span>ข้าพเจ้าผู้รับโอนชื่อ</span>${dot(2.3, buyer.displayName)}
+        <span>อายุ</span>${dot(0.45, buyer.age)}
+        <span>ปี สัญชาติ</span>${dot(0.75, buyer.nationality)}
+      </div>
+      <div class="dlt-row">
+        <span>อยู่บ้านเลขที่</span>${dot(0.8, ba.houseNo)}
+        <span>หมู่ที่</span>${dot(0.45, ba.moo)}
+        <span>ซอย</span>${dot(1.3, ba.soi)}
+        <span>ถนน</span>${dot(1.3, ba.road)}
+      </div>
+      <div class="dlt-row">
+        <span>ตำบล/แขวง</span>${dot(1.1, ba.subDistrict)}
+        <span>อำเภอ/เขต</span>${dot(1.1, ba.district)}
+        <span>จังหวัด</span>${dot(1.0, ba.province)}
+      </div>
+      <div class="dlt-row">
+        <span>โทรศัพท์</span>${dot(0, buyer.phone, { fixedWidth: '185px' })}
+      </div>
+
+      <!-- รายละเอียดรถและราคา -->
+      <div class="dlt-row dlt-indent dlt-section-gap">
+        <span>ขอแจ้งต่อนายทะเบียนว่า ผู้โอนได้โอนรถคันเลขทะเบียน</span>${dot(1.2, v.licensePlate || '')}
+        <span>จังหวัด</span>${dot(1.0, v.licenseProvince || '')}
+      </div>
+      <div class="dlt-row">
+        <span>ชนิดรถ</span>${dot(1.0, v.type || '')}
+        <span>เลขตัวรถ</span>${dot(1.35, v.vin || '')}
+        <span>ชนิดเครื่องยนต์</span>${dot(0.85, v.engineType || '')}
+      </div>
+      <div class="dlt-row">
+        <span>เลขเครื่องยนต์</span>${dot(2.6, v.engineNo || '')}
+        <span>ให้แก่ผู้รับโอนแล้ว</span>
+      </div>
+      <div class="dlt-row">
+        <span>โดยซื้อขายในราคา</span>${dot(1.1, pay.hasPrice ? fmtMoney(pay.price) : '')}
+        <span>บาท (</span>${dot(1.8, pay.hasPrice ? pay.priceText : '')}<span>)</span>
+      </div>
+
+      <!-- หลักฐานประกอบคำขอ ข้อ 1-6 -->
+      <div class="dlt-indent dlt-section-gap">พร้อมนี้ได้แนบหลักฐานประกอบคำขอ ดังนี้</div>
+      <div class="dlt-attach-grid">
+        <div class="dlt-attach-item"><span>1.</span>${dot(1)}</div>
+        <div class="dlt-attach-item"><span>2.</span>${dot(1)}</div>
+        <div class="dlt-attach-item"><span>3.</span>${dot(1)}</div>
+        <div class="dlt-attach-item"><span>4.</span>${dot(1)}</div>
+        <div class="dlt-attach-item"><span>5.</span>${dot(1)}</div>
+        <div class="dlt-attach-item"><span>6.</span>${dot(1)}</div>
+      </div>
+
+      <!-- ลายเซ็น 4 จุด -->
+      <div class="dlt-sig-grid">
+        <div class="dlt-sig-cell">
+          <div>ลงชื่อ......................................................ผู้โอน</div>
+          <div>(${escapeHtml(seller.displayName || '......................................................')})</div>
+        </div>
+        <div class="dlt-sig-cell">
+          <div>ลงชื่อ......................................................ผู้รับโอน</div>
+          <div>(${escapeHtml(buyer.displayName || '......................................................')})</div>
+        </div>
+        <div class="dlt-sig-cell">
+          <div style="margin-bottom:6px;">ขอรับรองว่าเป็นลายมือชื่อของผู้โอนจริง</div>
+          <div>ลงชื่อ......................................................ผู้รับโอน</div>
+          <div>(${escapeHtml(buyer.displayName || '......................................................')})</div>
+        </div>
+        <div class="dlt-sig-cell">
+          <div style="margin-bottom:6px;">&nbsp;</div>
+          <div>ลงชื่อ......................................................ผู้ยื่นคำขอ</div>
+          <div>(${escapeHtml(applicantName || '......................................................')})</div>
+        </div>
+      </div>
+
+      <div class="dlt-form-code-bottom">ขส.บ. 10 ท.-11-ท.</div>
+    </div>
+  `;
+
+  const page2 = `
+    <div class="a4-subpage blank-dlt-back a4-page-break-before">
+      <div class="dlt-back-head">
+        <div>เฉพาะเจ้าหน้าที่</div>
+        <div>บันทึกการตรวจสอบรถ</div>
+      </div>
+
+      <div class="dlt-row dlt-indent">
+        <span>ได้ตรวจสอบรถคันเลขทะเบียน</span>${dot(1.1, v.licensePlate || '')}
+        <span>จังหวัด</span>${dot(1.1, v.licenseProvince || '')}
+        <span>แล้ว ปรากฏว่ามี</span>
+      </div>
+      <div class="dlt-row">
+        <span>เลขตัวรถ เลขเครื่องยนต์ และสีรถ ถูกต้อง</span>${dot(1)}
+      </div>
+      <div class="dlt-row" style="margin-top:8px;">
+        ${dot(1)}
+      </div>
+
+      <div class="dlt-inspector-sign">
+        <div class="dlt-inspector-sign-inner">
+          <div>ลงชื่อ................................................ผู้ตรวจ</div>
+          <div>(................................................)</div>
+          <div>................../................../..................</div>
+        </div>
+      </div>
+
+      <table class="dlt-quad-table">
+        <tr>
+          <td>
+            <div>1. ตรวจสอบหลักฐานแล้ว ถูกต้อง</div>
+            <div class="dlt-quad-sign">
+              <div>ลงชื่อ............................................</div>
+              <div>(............................................)</div>
+              <div>วันที่............/............/............</div>
+            </div>
+          </td>
+          <td>
+            <div>3. ได้รับเงินและออกใบเสร็จรับเงินแล้ว</div>
+            <div class="dlt-quad-sign">
+              <div>ลงชื่อ............................................</div>
+              <div>(............................................)</div>
+              <div>วันที่............/............/............</div>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div>2. คำนวณค่าธรรมเนียมแล้ว ดังนี้</div>
+            <div class="dlt-fee-list">
+              <div class="dlt-fee-row"><span>ค่าคำขอ</span><span>5 บาท</span></div>
+              <div class="dlt-fee-row"><span>ค่าโอนทะเบียนรถ</span><span>100 บาท</span></div>
+              <div class="dlt-fee-row"><span>รวมเงิน</span><span>105 บาท</span></div>
+            </div>
+            <div class="dlt-quad-sign" style="margin-top:10px;">
+              <div>ลงชื่อ............................................</div>
+              <div>(............................................)</div>
+              <div>วันที่............/............/............</div>
+            </div>
+          </td>
+          <td>
+            <div>4. ตรวจสอบหลักฐานและเรื่องราวทั้งหมดแล้ว ถูกต้อง จึงเสนอนายทะเบียน เพื่อลงนามต่อไป</div>
+            <div class="dlt-quad-sign">
+              <div>ลงชื่อ............................................</div>
+              <div>(............................................)</div>
+              <div>วันที่............/............/............</div>
+            </div>
+          </td>
+        </tr>
+      </table>
+
+      <div class="dlt-step5">
+        <div style="font-weight:700; margin-bottom:10px;">5. ลงนามแล้ว</div>
+        <div>ลงชื่อ..........................................................</div>
+        <div>(..........................................................)</div>
+        <div>วันที่.............../.............../...............</div>
+      </div>
+
+      <div class="dlt-printer-credit">(โรงพิมพ์ตำรวจ ส.ค. ๒๕๕๕)</div>
+    </div>
+  `;
+
+  return page1 + page2;
+}
+
 function renderSheet() {
   const sheet = document.getElementById('print-sheet');
+  const isBlankMulti = ['BLANK_SALE_CONTRACT', 'BLANK_DLT_TRANSFER', 'BLANK_BOTH_FORMS'].includes(docType);
+  if (sheet.classList) {
+    sheet.classList.toggle('multi-page-host', isBlankMulti);
+  }
   switch (docType) {
     case 'APPRAISAL':
       sheet.innerHTML = renderAppraisal(currentData);
@@ -761,6 +1405,17 @@ function renderSheet() {
     case 'SERVICE_JOB':
       sheet.innerHTML = renderServiceJob(currentData);
       break;
+    case 'BLANK_SALE_CONTRACT':
+      sheet.innerHTML = renderBlankSaleContract(false, transferFormData);
+      break;
+    case 'BLANK_DLT_TRANSFER':
+      sheet.innerHTML = renderBlankDltTransfer(false, transferFormData);
+      break;
+    case 'BLANK_BOTH_FORMS':
+      sheet.innerHTML =
+        renderBlankSaleContract(false, transferFormData) +
+        renderBlankDltTransfer(true, transferFormData);
+      break;
     default:
       sheet.innerHTML = '<div style="padding:40px; text-align:center; color:#be123c;">ประเภทเอกสารพิมพ์ไม่ถูกต้อง</div>';
   }
@@ -769,6 +1424,69 @@ function renderSheet() {
 async function init() {
   document.getElementById('btn-print-now').onclick = () => window.print();
   document.getElementById('btn-close-tab').onclick = () => window.close();
+
+  const blankTitles = {
+    BLANK_SALE_CONTRACT: 'สัญญาซื้อขายรถจักรยานยนต์',
+    BLANK_DLT_TRANSFER: 'แบบคำขอโอนและรับโอน ขส.บ. 10 ท.-11-ท. (2 หน้า)',
+    BLANK_BOTH_FORMS: 'ชุดเอกสาร: สัญญาซื้อขาย + แบบคำขอโอน ขส.บ. 10 (3 หน้า)',
+  };
+
+  if (blankTitles[docType]) {
+    const sourceEndpointMap = {
+      PURCHASE: `/api/purchases/${docId}`,
+      SALE: `/api/sales/${docId}`,
+      DELIVERY: `/api/deliveries/${docId}`,
+    };
+
+    if (docId && sourceEndpointMap[sourceType]) {
+      try {
+        const [settingsRes, docRes] = await Promise.all([
+          api.get('/api/settings'),
+          api.get(sourceEndpointMap[sourceType]),
+        ]);
+        shop = settingsRes.data.shopProfile || {};
+        currentData = docRes.data;
+        transferFormData = buildTransferFormData(sourceType, currentData, shop);
+        autoFillEnabled = true;
+
+        const toggleWrap = document.getElementById('transfer-toggle-wrap');
+        const chkAuto = document.getElementById('chk-autofill-mode');
+        const chkOpen = document.getElementById('chk-open-transfer-mode');
+        const lblOpen = document.getElementById('lbl-open-transfer-mode');
+        if (toggleWrap) toggleWrap.style.display = 'inline-flex';
+        if (lblOpen) {
+          lblOpen.style.display = docType === 'BLANK_SALE_CONTRACT' ? 'none' : 'inline-block';
+        }
+        if (chkAuto) {
+          chkAuto.checked = autoFillEnabled;
+          chkAuto.onchange = () => {
+            autoFillEnabled = chkAuto.checked;
+            renderSheet();
+          };
+        }
+        if (chkOpen) {
+          chkOpen.checked = openTransferMode;
+          chkOpen.onchange = () => {
+            openTransferMode = chkOpen.checked;
+            renderSheet();
+          };
+        }
+      } catch (err) {
+        document.getElementById('print-sheet').innerHTML = `
+          <div style="padding:40px; text-align:center; color:#be123c;">
+            <strong>ไม่สามารถโหลดข้อมูลเอกสารได้</strong><br/>${escapeHtml(err.message)}
+          </div>
+        `;
+        return;
+      }
+    }
+
+    const docTag = transferFormData?.docNo ? ` — ${transferFormData.docNo}` : ' (แบบฟอร์มเปล่า)';
+    document.title = `${blankTitles[docType]}${docTag} — พิมพ์ A4 BW MOTOR`;
+    document.getElementById('toolbar-title').textContent = `${blankTitles[docType]}${docTag}`;
+    renderSheet();
+    return;
+  }
 
   if (docType === 'TAX_INVOICE') {
     const wrap = document.getElementById('copy-toggle-wrap');

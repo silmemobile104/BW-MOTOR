@@ -11,7 +11,16 @@ import {
   PAYMENT_TYPE_LABELS,
   openPrintWindow,
 } from '../utils/format.js';
-import { toast, openModal, confirmDialog, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import {
+  toast,
+  openModal,
+  openBlankTransferPrintModal,
+  confirmDialog,
+  bindLiveSearch,
+  renderInStockProductPicker,
+  bindInStockProductPickers,
+  refreshIcons,
+} from '../utils/ui.js';
 import { openCustomerFormModal } from '../utils/smartcard.js';
 
 export async function renderSales(container, { user, allowedMenus = [], canSeeCosts }) {
@@ -19,16 +28,14 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
   const canCreate = ['MANAGEMENT', 'SALES'].includes(user.role) || (allowedMenus.includes('sales') && user.role !== 'ACCOUNTING');
   const canVerifyAcc = ['MANAGEMENT', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('accounting');
 
-  const [customersRes, financeRes, productsRes, tradeInRes] = await Promise.all([
+  const [customersRes, financeRes, tradeInRes] = await Promise.all([
     api.get('/api/customers', { limit: 200 }),
     api.get('/api/finance-companies'),
-    api.get('/api/products', { category: 'ACCESSORY', limit: 500 }),
     api.get('/api/purchases', { docType: 'USED_APPRAISAL', limit: 50 }),
   ]);
 
   let customers = customersRes.data || [];
   const financeCompanies = financeRes.data || [];
-  let accessories = productsRes.data || [];
   const tradeInAppraisals = (tradeInRes.data || []).filter((a) => a.isTradeIn || a.approvalStatus === 'APPROVED');
   let reqSeq = 0;
 
@@ -168,12 +175,10 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
   container.querySelector('#btn-new-deal')?.addEventListener('click', openNewDealModal);
 
   async function openNewDealModal() {
-    const [readyVehRes, freshAccRes, freshCustRes] = await Promise.all([
+    const [readyVehRes, freshCustRes] = await Promise.all([
       api.get('/api/vehicles', { status: 'READY_FOR_SALE', limit: 100 }),
-      api.get('/api/products', { category: 'ACCESSORY', limit: 500 }),
       api.get('/api/customers', { limit: 200 }),
     ]);
-    accessories = freshAccRes.data || [];
     customers = freshCustRes.data || [];
     const readyVehicles = readyVehRes.data || [];
     if (!readyVehicles.length) {
@@ -246,17 +251,19 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
           <!-- Bundled Accessories Section -->
           <div class="border border-blue-200 bg-blue-50/40 rounded-lg p-3.5 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="font-display font-semibold text-slate-900">ชุดแต่งพ่วงยอดขาย / บวกเข้ายอดจัดไฟแนนซ์ (Bundled Accessories)</div>
-              <div class="flex gap-2">
-                <select id="nd-acc-pick" class="input-field w-72 text-xs">
-                  ${accessories
-                    .map(
-                      (a) =>
-                        `<option value="${a._id}" data-name="${escapeHtml(a.name)}" data-price="${a.sellingPrice}" data-qty="${a.sellableQty}">${escapeHtml(a.name)} — ฿${fmtInt(a.sellingPrice)} (เหลือ ${a.sellableQty})</option>`
-                    )
-                    .join('')}
-                </select>
-                <button type="button" id="nd-add-acc" class="btn-primary btn-sm">+ พ่วงชุดแต่ง</button>
+              <div class="font-display font-semibold text-slate-900">ชุดแต่งพ่วงยอดขาย / บวกเข้ายอดจัดไฟแนนซ์ (เฉพาะมีสต็อก)</div>
+              <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+                <div class="w-80 max-w-full">
+                  ${renderInStockProductPicker({
+                    id: 'nd-acc-picker',
+                    name: 'accPickId',
+                    category: 'ACCESSORY',
+                    showPrice: true,
+                    placeholder: 'พิมพ์ค้นหาชุดแต่งที่มีในสต็อก...',
+                    inputClass: 'text-xs',
+                  })}
+                </div>
+                <button type="button" id="nd-add-acc" class="btn-primary btn-sm shrink-0">+ พ่วงชุดแต่ง</button>
               </div>
             </div>
             <div id="nd-bundle-list" class="text-xs text-slate-500">ยังไม่ได้เลือกชุดแต่งพ่วง</div>
@@ -460,29 +467,36 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
       overlay.querySelector(sel).addEventListener('input', recalcPreview);
     });
 
+    const pickerCtrls = bindInStockProductPickers(overlay);
+    const accPicker = pickerCtrls.get('nd-acc-picker');
+
     overlay.querySelector('#nd-add-acc').onclick = () => {
-      const opt = overlay.querySelector('#nd-acc-pick').selectedOptions[0];
-      if (!opt) return;
-      const maxStock = Number(opt.dataset.qty || 0);
+      const prod = accPicker?.getSelected();
+      if (!prod) {
+        toast('กรุณาค้นหาและเลือกชุดแต่งที่มีในสต็อกก่อน', 'warning');
+        return;
+      }
+      const maxStock = Number(prod.sellableQty || 0);
       if (maxStock <= 0) {
         toast('ชุดแต่งรายการนี้หมดสต็อกแล้ว', 'warning');
         return;
       }
-      const existing = selectedBundle.find((x) => x.productId === opt.value);
+      const existing = selectedBundle.find((x) => x.productId === prod._id);
       if (existing) {
         if (existing.qty >= maxStock) {
-          toast(`สต็อกชุดแต่ง "${opt.dataset.name}" คงเหลือเพียง ${maxStock} ชิ้น`, 'warning');
+          toast(`สต็อกชุดแต่ง "${prod.name}" คงเหลือเพียง ${maxStock} ชิ้น`, 'warning');
           return;
         }
         existing.qty += 1;
       } else {
         selectedBundle.push({
-          productId: opt.value,
-          name: opt.dataset.name,
+          productId: prod._id,
+          name: prod.name,
           qty: 1,
-          unitPrice: Number(opt.dataset.price || 0),
+          unitPrice: Number(prod.sellingPrice || 0),
         });
       }
+      accPicker?.clear();
       renderBundleList();
     };
 
@@ -529,6 +543,15 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
         toast(r.message);
         close();
         load();
+        openBlankTransferPrintModal({
+          title: `บันทึกการขายสำเร็จ — ${r.data?.docNo || ''}`,
+          subtitle: 'ระบบกรอกข้อมูลเจ้าของโชว์รูม ลูกค้า ข้อมูลรถ ราคา และไฟแนนซ์ลงแบบฟอร์มให้อัตโนมัติ',
+          source: 'SALE',
+          sourceId: r.data?._id || '',
+          primaryPrint: r.data?._id
+            ? { type: 'SETTLEMENT', id: r.data._id, label: 'พิมพ์ใบขาย / สรุปยอด (ใบที่ 3)' }
+            : null,
+        });
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -556,7 +579,11 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
               <span>บัญชีใบที่ 3: ${statusBadge(d.settlementStatus)}</span>
               ${d.discountAmount > 0 ? `<span>ส่วนลด: ${statusBadge(d.discountApprovalStatus)}</span>` : ''}
             </div>
-            <button type="button" id="dl-print" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ใบที่ 3 (A4)</button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="dl-print" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ใบที่ 3 (A4)</button>
+              <button type="button" id="dl-print-blank-contract" class="btn-secondary btn-sm"><i data-lucide="file-text" class="w-4 h-4"></i> สัญญาซื้อขาย</button>
+              <button type="button" id="dl-print-blank-dlt" class="btn-secondary btn-sm"><i data-lucide="files" class="w-4 h-4"></i> ใบคำขอโอน ขส.บ.10</button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 border border-slate-200 rounded-lg p-3.5 tabular-nums">
@@ -709,6 +736,10 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
     });
 
     overlay.querySelector('#dl-print').onclick = () => openPrintWindow('SETTLEMENT', d._id);
+    overlay.querySelector('#dl-print-blank-contract').onclick = () =>
+      openPrintWindow('BLANK_SALE_CONTRACT', d._id, 'source=SALE');
+    overlay.querySelector('#dl-print-blank-dlt').onclick = () =>
+      openPrintWindow('BLANK_DLT_TRANSFER', d._id, 'source=SALE');
 
     overlay.querySelector('#dl-fin-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -897,6 +928,13 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
         toast(r.message);
         close();
         load();
+        openBlankTransferPrintModal({
+          title: `ยืนยันรับเงินใบที่ 3 สำเร็จ — ${d.docNo}`,
+          subtitle: 'ระบบกรอกข้อมูลเจ้าของโชว์รูม ลูกค้า ข้อมูลรถ ราคา และไฟแนนซ์ลงแบบฟอร์มให้อัตโนมัติ',
+          source: 'SALE',
+          sourceId: d._id,
+          primaryPrint: { type: 'SETTLEMENT', id: d._id, label: 'พิมพ์ใบขาย / สรุปยอด (ใบที่ 3)' },
+        });
       } catch (err) {
         toast(err.message, 'error');
       }

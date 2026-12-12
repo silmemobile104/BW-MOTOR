@@ -8,7 +8,15 @@ import {
   DOC_TYPE_LABELS,
   openPrintWindow,
 } from '../utils/format.js';
-import { toast, openModal, renderPhotoGallery, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import {
+  toast,
+  openModal,
+  renderPhotoGallery,
+  bindLiveSearch,
+  renderInStockProductPicker,
+  bindInStockProductPickers,
+  refreshIcons,
+} from '../utils/ui.js';
 import { openCustomerFormModal } from '../utils/smartcard.js';
 
 const CLAIM_LABELS = {
@@ -25,15 +33,8 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
   const canQC = ['MANAGEMENT', 'INSPECTION'].includes(user.role) || allowedMenus.includes('inspection');
   const canBill = ['MANAGEMENT', 'ACCOUNTING', 'SALES'].includes(user.role) || allowedMenus.includes('accounting') || allowedMenus.includes('service-jobs');
 
-  const [custRes, prodRes] = await Promise.all([
-    api.get('/api/customers', { limit: 200 }),
-    api.get('/api/products', { limit: 500 }),
-  ]);
+  const custRes = await api.get('/api/customers', { limit: 200 });
   let customers = custRes.data || [];
-  let products = prodRes.data || [];
-  async function refreshProducts() {
-    products = (await api.get('/api/products', { limit: 500 })).data || [];
-  }
   let reqSeq = 0;
 
   container.innerHTML = `
@@ -347,11 +348,19 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
             ${
               !isClosed && canIssuePart
                 ? `<form id="jb-issue-form" class="flex flex-wrap gap-2 items-end pt-2 border-t border-slate-200">
-                     <select name="productId" class="input-field flex-1 min-w-[200px]">
-                       ${products.map((p) => `<option value="${p._id}">${escapeHtml(p.sku)} - ${escapeHtml(p.name)} (เหลือ ${p.sellableQty} | ฿${fmtInt(p.sellingPrice)})</option>`).join('')}
-                     </select>
-                     <input type="number" name="qty" min="1" value="1" class="input-field w-20 tabular-nums" />
-                     <button type="submit" class="btn-primary btn-sm">ฝ่ายสต็อกตัดเบิกอะไหล่</button>
+                     <div class="flex-1 min-w-[260px]">
+                       <label class="text-xs font-semibold text-slate-600 block mb-1">เบิกอะไหล่/ชุดแต่งเพิ่ม (ฝ่ายสต็อก — เฉพาะสินค้าที่มีในสต็อก)</label>
+                       ${renderInStockProductPicker({
+                         name: 'productId',
+                         showPrice: true,
+                         placeholder: 'พิมพ์ค้นหา SKU, ชื่ออะไหล่/ชุดแต่ง, รุ่นรถ...',
+                       })}
+                     </div>
+                     <div class="w-24">
+                       <label class="text-xs font-semibold text-slate-600 block mb-1">จำนวน</label>
+                       <input type="number" name="qty" min="1" value="1" required class="input-field tabular-nums" />
+                     </div>
+                     <button type="submit" class="btn-primary">ฝ่ายสต็อกตัดเบิกอะไหล่</button>
                    </form>`
                 : ''
             }
@@ -492,16 +501,22 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
       }
     });
 
+    bindInStockProductPickers(overlay);
+
     overlay.querySelector('#jb-issue-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const productId = String(fd.get('productId') || '').trim();
+      if (!productId) {
+        toast('กรุณาค้นหาและเลือกรายการอะไหล่/ชุดแต่งที่มีในสต็อกก่อนตัดเบิก', 'warning');
+        return;
+      }
       try {
         const r = await api.post(`/api/service-jobs/${j._id}/issue-part`, {
-          productId: fd.get('productId'),
+          productId,
           qty: Number(fd.get('qty')),
         });
         toast(r.message);
-        await refreshProducts();
         close();
         load();
         openJobDetailModal(j._id);

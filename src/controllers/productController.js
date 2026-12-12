@@ -24,8 +24,9 @@ async function listProducts(req, res, next) {
     if (lowStock === 'true') {
       filter.$expr = { $lte: ['$sellableQty', '$reorderPoint'] };
     }
-    if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+    if (search && String(search).trim()) {
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       filter.$or = [{ sku: rx }, { partNumber: rx }, { name: rx }, { compatibleModels: rx }];
     }
 

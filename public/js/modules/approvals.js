@@ -47,7 +47,6 @@ export async function renderApprovals(container) {
                   <th>ประเภท</th>
                   <th>รายละเอียดรถ / สินค้า</th>
                   <th class="text-right">งบซ่อมประเมิน</th>
-                  <th class="text-right">ราคาตลาดเทียบ</th>
                   <th class="text-right">ยอดขออนุมัติ</th>
                   <th>ผู้เสนอ</th>
                   <th class="text-right">จัดการ</th>
@@ -72,7 +71,6 @@ export async function renderApprovals(container) {
                       }
                     </td>
                     <td class="text-right tabular-nums">${p.docType === 'USED_APPRAISAL' ? '฿' + fmtMoney(p.estimatedReconCost) : '-'}</td>
-                    <td class="text-right tabular-nums">${p.docType === 'USED_APPRAISAL' ? '฿' + fmtMoney(p.marketComparePrice) : '-'}</td>
                     <td class="text-right tabular-nums font-bold text-slate-900">฿${fmtMoney(p.totalAmount)}</td>
                     <td class="text-xs text-slate-600">${escapeHtml(p.createdBy?.fullName || '-')}</td>
                     <td class="text-right whitespace-nowrap space-x-1">
@@ -83,7 +81,7 @@ export async function renderApprovals(container) {
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="8" class="text-center py-6 text-slate-400">ไม่มีใบประเมินหรือใบสั่งซื้อรออนุมัติ</td></tr>`
+                    : `<tr><td colspan="7" class="text-center py-6 text-slate-400">ไม่มีใบประเมินหรือใบสั่งซื้อรออนุมัติ</td></tr>`
                 }
               </tbody>
             </table>

@@ -338,6 +338,310 @@ table.print-table thead th {
   margin-right: 4px;
 }
 
+/* ============================================================================
+   Blank Official A4 Forms (1:1 Layout: Sale Contract + DLT ขส.บ. 10 ท.-11-ท.)
+   ============================================================================ */
+.a4-sheet.multi-page-host {
+  width: auto;
+  min-height: auto;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.a4-subpage {
+  position: relative;
+  width: 210mm;
+  min-height: 297mm;
+  margin: 18px auto 24px;
+  padding: 12mm 15mm;
+  background: #ffffff;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.16);
+  color: #000000;
+}
+
+.a4-page-break-before {
+  page-break-before: always;
+  break-before: page;
+}
+
+.dot-fill {
+  display: inline-block;
+  border-bottom: 1px dotted #111827;
+  min-height: 1.15em;
+  line-height: 1.25;
+  vertical-align: baseline;
+  padding: 0 4px;
+  text-align: center;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dot-fill.left {
+  text-align: left;
+}
+
+.dot-fill.sm-text {
+  font-size: 12px;
+}
+
+/* 1. สัญญาซื้อขายรถจักรยานยนต์ (แบบเปล่า 1 หน้า A4) */
+.blank-contract {
+  font-family: 'Sarabun', sans-serif;
+  font-size: 13.2px;
+  line-height: 1.72;
+  color: #000000;
+}
+
+.blank-contract .bc-title {
+  text-align: center;
+  font-size: 17px;
+  font-weight: 700;
+  margin: 2px 0 18px;
+}
+
+.blank-contract .bc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+}
+
+.blank-contract .bc-row .dot-fill {
+  flex: 1 1 0;
+  min-width: 24px;
+}
+
+.blank-contract .bc-indent {
+  padding-left: 36px;
+}
+
+.blank-contract .bc-para {
+  text-indent: 36px;
+  margin: 4px 0;
+  text-align: justify;
+}
+
+.blank-contract .bc-line-plain {
+  margin: 2px 0;
+  text-align: justify;
+}
+
+.blank-contract .bc-finance-note {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #1e293b;
+}
+
+.blank-contract .bc-sig-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px 28px;
+  margin-top: 26px;
+  page-break-inside: avoid;
+}
+
+.blank-contract .bc-sig-item {
+  text-align: center;
+  line-height: 1.85;
+}
+
+/* 2. แบบคำขอโอนและรับโอน กรมการขนส่งทางบก ขส.บ. 10 ท.-11-ท. (2 หน้า A4 หน้า-หลัง) */
+.blank-dlt {
+  font-family: 'Sarabun', sans-serif;
+  font-size: 13px;
+  line-height: 1.68;
+  color: #000000;
+}
+
+.blank-dlt .dlt-top-area {
+  position: relative;
+  min-height: 92px;
+  margin-bottom: 6px;
+}
+
+.blank-dlt .dlt-center-head {
+  text-align: center;
+  padding-top: 30px;
+}
+
+.blank-dlt .dlt-center-head .dlt-dept {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.blank-dlt .dlt-center-head .dlt-form-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.blank-dlt .dlt-recv-box {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 175px;
+  border: 1px solid #000000;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.blank-dlt .dlt-date-line {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 4px;
+  margin: 4px 0 4px;
+}
+
+.blank-dlt .dlt-row,
+.blank-dlt-back .dlt-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+}
+
+.blank-dlt .dlt-row .dot-fill,
+.blank-dlt-back .dlt-row .dot-fill {
+  flex: 1 1 0;
+  min-width: 24px;
+}
+
+.blank-dlt .dlt-indent,
+.blank-dlt-back .dlt-indent {
+  padding-left: 52px;
+}
+
+.blank-dlt .dlt-section-gap {
+  margin-top: 12px;
+}
+
+.blank-dlt .dlt-attach-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 20px;
+  margin: 6px 0 14px;
+}
+
+.blank-dlt .dlt-attach-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.blank-dlt .dlt-attach-item .dot-fill {
+  flex: 1;
+}
+
+.blank-dlt .dlt-sig-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 24px;
+  margin-top: 10px;
+  page-break-inside: avoid;
+}
+
+.blank-dlt .dlt-sig-cell {
+  text-align: center;
+  line-height: 1.78;
+}
+
+.blank-dlt .dlt-form-code-bottom {
+  margin-top: 22px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ด้านหลัง ขส.บ. 10 (เฉพาะเจ้าหน้าที่ — ตารางกากบาท 2x2 ตรงต้นฉบับ) */
+.blank-dlt-back {
+  font-family: 'Sarabun', sans-serif;
+  font-size: 13.2px;
+  line-height: 1.72;
+  color: #000000;
+}
+
+.blank-dlt-back .dlt-back-head {
+  text-align: center;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.55;
+  margin-bottom: 14px;
+}
+
+.blank-dlt-back .dlt-inspector-sign {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin: 14px 12px 18px 0;
+  line-height: 1.85;
+}
+
+.blank-dlt-back .dlt-inspector-sign-inner {
+  width: 265px;
+  text-align: center;
+}
+
+.blank-dlt-back .dlt-quad-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1.4px solid #000000;
+  border-bottom: 1.4px solid #000000;
+  table-layout: fixed;
+}
+
+.blank-dlt-back .dlt-quad-table td {
+  width: 50%;
+  vertical-align: top;
+  padding: 16px 14px 18px;
+}
+
+.blank-dlt-back .dlt-quad-table td:first-child {
+  border-right: 1.4px solid #000000;
+}
+
+.blank-dlt-back .dlt-quad-table tr:first-child td {
+  border-bottom: 1.4px solid #000000;
+}
+
+.blank-dlt-back .dlt-quad-sign {
+  margin-top: 18px;
+  text-align: center;
+  line-height: 1.85;
+}
+
+.blank-dlt-back .dlt-fee-list {
+  width: 82%;
+  margin: 6px auto 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.blank-dlt-back .dlt-fee-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.blank-dlt-back .dlt-step5 {
+  text-align: center;
+  margin-top: 22px;
+  line-height: 1.85;
+}
+
+.blank-dlt-back .dlt-printer-credit {
+  text-align: right;
+  font-size: 11px;
+  font-style: italic;
+  margin-top: 26px;
+}
+
 @media print {
   body {
     background: #ffffff;
@@ -350,6 +654,13 @@ table.print-table thead th {
     min-height: auto;
     margin: 0;
     padding: 0;
+    box-shadow: none;
+  }
+  .a4-subpage {
+    width: auto;
+    min-height: auto;
+    margin: 0;
+    padding: 2mm 4mm;
     box-shadow: none;
   }
 }

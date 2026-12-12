@@ -56,10 +56,12 @@ const purchaseAppraisalSchema = new mongoose.Schema(
       ref: 'Supplier',
     },
     sellerInfo: {
+      customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
       name: { type: String, default: '', trim: true },
       phone: { type: String, default: '', trim: true },
       idCard: { type: String, default: '', trim: true },
       address: { type: String, default: '', trim: true },
+      birthdate: { type: String, default: '', trim: true },
     },
     isTradeIn: {
       type: Boolean,
@@ -76,6 +78,7 @@ const purchaseAppraisalSchema = new mongoose.Schema(
       year: { type: Number },
       mileage: { type: Number, default: 0, min: 0 },
       licensePlate: { type: String, default: '', trim: true },
+      licenseProvince: { type: String, default: '', trim: true },
       expectedSellingPrice: { type: Number, default: 0, min: 0 },
     },
     items: {
