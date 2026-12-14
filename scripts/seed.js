@@ -33,7 +33,7 @@ async function seed() {
     { upsert: true, new: true }
   );
 
-  // 2. Users (6 Roles)
+  // 2. Users (7 Roles)
   const passwordHash = await bcrypt.hash('123456', 10);
   const seedUsers = [
     { username: 'admin_mgmt', fullName: 'คุณสมชาย กิตติวัฒน์', role: 'MANAGEMENT' },
@@ -42,6 +42,7 @@ async function seed() {
     { username: 'stock1', fullName: 'คุณธนกร คลังมั่นคง', role: 'INVENTORY' },
     { username: 'sales1', fullName: 'คุณนภัสสร ขายดีมาก', role: 'SALES' },
     { username: 'acc1', fullName: 'คุณปิยะธิดา บัญชีเป๊ะ', role: 'ACCOUNTING' },
+    { username: 'mechanic1', fullName: 'คุณสุรชัย ช่างยนต์', role: 'MECHANIC' },
   ];
 
   const userMap = {};
@@ -52,7 +53,7 @@ async function seed() {
     }
     userMap[u.role] = doc;
   }
-  console.log('[Seed] สร้างบัญชีพนักงาน 6 ฝ่ายเรียบร้อย (รหัสผ่าน: 123456)');
+  console.log('[Seed] สร้างบัญชีพนักงาน 7 ฝ่ายเรียบร้อย (รหัสผ่าน: 123456)');
 
   // 3. Bike Models (Honda & Yamaha)
   const seedModels = [

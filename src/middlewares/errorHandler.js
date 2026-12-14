@@ -37,6 +37,8 @@ function errorHandler(err, req, res, next) {
       username: 'ชื่อผู้ใช้',
       docNo: 'เลขที่เอกสาร',
       jobNo: 'เลขที่ใบงาน',
+      reqNo: 'เลขที่ใบเบิกอะไหล่',
+      code: 'รหัสบริการ',
       modelCode: 'รหัสรุ่นรถ',
       name: 'ชื่อรายการ',
     };

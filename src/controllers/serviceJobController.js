@@ -1,4 +1,5 @@
 const ServiceJob = require('../models/ServiceJob');
+const PartRequisition = require('../models/PartRequisition');
 const Customer = require('../models/Customer');
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
@@ -9,16 +10,58 @@ const { calculateVAT, round2 } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
 
+function normalizeLaborItems(rawItems = []) {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems
+    .filter((l) => l && String(l.description || '').trim())
+    .map((l) => {
+      const qty = Math.max(1, Number(l.qty || 1));
+      const hasUnitPrice = l.unitPrice !== undefined && l.unitPrice !== null && l.unitPrice !== '';
+      const unitPrice = hasUnitPrice
+        ? Math.max(0, Number(l.unitPrice || 0))
+        : Math.max(0, round2(Number(l.amount || 0) / qty));
+      const amount = hasUnitPrice
+        ? round2(qty * unitPrice)
+        : Math.max(0, round2(Number(l.amount || 0)));
+      return {
+        serviceCatalogId: l.serviceCatalogId || null,
+        code: String(l.code || '').trim(),
+        category: String(l.category || '').trim(),
+        description: String(l.description).trim(),
+        qty,
+        unitPrice,
+        amount,
+      };
+    });
+}
+
 async function listJobs(req, res, next) {
   try {
-    const { jobType, status, claimCategory, search, page = 1, limit = 30 } = req.query;
+    const {
+      jobType,
+      status,
+      statusGroup,
+      claimCategory,
+      assignedMechanicId,
+      customerId,
+      search,
+      page = 1,
+      limit = 30,
+    } = req.query;
     const filter = {};
     if (jobType) filter.jobType = jobType;
-    if (status) filter.status = status;
+    if (status) {
+      filter.status = status;
+    } else if (statusGroup === 'ACTIVE') {
+      filter.status = { $in: ['OPEN', 'IN_PROGRESS', 'WAIT_CLAIM_APPROVAL'] };
+    }
     if (claimCategory) filter.claimCategory = claimCategory;
-    if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
-      const custIds = await Customer.find({ $or: [{ fullName: rx }, { phone: rx }] })
+    if (assignedMechanicId) filter.assignedMechanicId = assignedMechanicId;
+    if (customerId) filter.customerId = customerId;
+    if (search && String(search).trim()) {
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
+      const custIds = await Customer.find({ $or: [{ fullName: rx }, { phone: rx }, { idCardOrTaxId: rx }] })
         .select('_id')
         .lean();
       filter.$or = [
@@ -31,9 +74,10 @@ async function listJobs(req, res, next) {
     }
 
     const skip = (Number(page) - 1) * Number(limit);
-    const [items, total] = await Promise.all([
+    const [items, total, statusAgg, myActiveCount] = await Promise.all([
       ServiceJob.find(filter)
-        .populate('customerId', 'fullName phone')
+        .populate('customerId', 'fullName phone idCardOrTaxId')
+        .populate('assignedMechanicId', 'fullName role')
         .populate('qcBy', 'fullName')
         .populate('createdBy', 'fullName')
         .populate('billedDocId', 'docNo docType status')
@@ -42,14 +86,60 @@ async function listJobs(req, res, next) {
         .limit(Number(limit))
         .lean(),
       ServiceJob.countDocuments(filter),
+      ServiceJob.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+      ServiceJob.countDocuments({
+        assignedMechanicId: req.user._id,
+        status: { $nin: ['COMPLETED', 'CANCELLED'] },
+      }),
     ]);
+
+    const statusCounts = {};
+    let totalAll = 0;
+    for (const row of statusAgg) {
+      statusCounts[row._id] = row.count;
+      totalAll += row.count;
+    }
+    const summary = {
+      total: totalAll,
+      active:
+        (statusCounts.OPEN || 0) +
+        (statusCounts.IN_PROGRESS || 0) +
+        (statusCounts.WAIT_CLAIM_APPROVAL || 0),
+      waitParts: statusCounts.WAIT_PARTS || 0,
+      qcPassed: statusCounts.QC_PASSED || 0,
+      completed: statusCounts.COMPLETED || 0,
+      myActive: myActiveCount || 0,
+    };
+
+    // Attach pending/issued requisition counts for each job
+    const jobIds = items.map((j) => j._id);
+    const reqDocs = jobIds.length
+      ? await PartRequisition.find({ serviceJobId: { $in: jobIds } })
+          .select('serviceJobId status reqNo')
+          .lean()
+      : [];
+    const reqMap = new Map();
+    for (const r of reqDocs) {
+      const k = String(r.serviceJobId);
+      if (!reqMap.has(k)) reqMap.set(k, { pending: 0, issued: 0, total: 0 });
+      const entry = reqMap.get(k);
+      entry.total += 1;
+      if (r.status === 'PENDING') entry.pending += 1;
+      else if (r.status === 'ISSUED') entry.issued += 1;
+    }
+
+    const enriched = items.map((j) => ({
+      ...j,
+      requisitionSummary: reqMap.get(String(j._id)) || { pending: 0, issued: 0, total: 0 },
+    }));
 
     res.json({
       success: true,
-      data: sanitizeForRole(items, req.user.role),
+      data: sanitizeForRole(enriched, req.user.role),
       total,
       page: Number(page),
       limit: Number(limit),
+      summary,
     });
   } catch (err) {
     next(err);
@@ -60,6 +150,7 @@ async function getJob(req, res, next) {
   try {
     const job = await ServiceJob.findById(req.params.id)
       .populate('customerId')
+      .populate('assignedMechanicId', 'fullName role')
       .populate('issuedParts.productId', 'sku name unit')
       .populate('issuedParts.issuedBy', 'fullName')
       .populate('qcBy', 'fullName')
@@ -68,9 +159,16 @@ async function getJob(req, res, next) {
       .lean();
     if (!job) throw createError(404, 'ไม่พบใบงานศูนย์บริการ');
 
+    const requisitions = await PartRequisition.find({ serviceJobId: job._id })
+      .populate('requestedBy', 'fullName role')
+      .populate('issuedBy', 'fullName role')
+      .populate('rejectedBy', 'fullName role')
+      .sort({ createdAt: -1 })
+      .lean();
+
     res.json({
       success: true,
-      data: sanitizeForRole(job, req.user.role),
+      data: sanitizeForRole({ ...job, requisitions }, req.user.role),
     });
   } catch (err) {
     next(err);
@@ -84,15 +182,20 @@ async function createJob(req, res, next) {
       claimCategory = 'NONE',
       claimReferenceNo = '',
       customerId,
+      assignedMechanicId = null,
       vehicleInfo,
       symptomOrRequest,
       mechanicNote = '',
       laborItems = [],
+      discountAmount = 0,
       beforePhotos = [],
     } = req.body;
 
     const customer = await Customer.findById(customerId);
     if (!customer) throw createError(404, 'ไม่พบข้อมูลลูกค้า');
+
+    const resolvedMechanicId =
+      assignedMechanicId || (req.user.role === 'MECHANIC' ? req.user._id : null);
 
     const jobNo = await generateDocNo('JOB');
     const job = await ServiceJob.create({
@@ -101,10 +204,12 @@ async function createJob(req, res, next) {
       claimCategory: jobType === 'CLAIM' ? claimCategory || 'OEM_HONDA_YAMAHA' : 'NONE',
       claimReferenceNo,
       customerId: customer._id,
+      assignedMechanicId: resolvedMechanicId || null,
       vehicleInfo,
       symptomOrRequest,
       mechanicNote,
-      laborItems: Array.isArray(laborItems) ? laborItems : [],
+      laborItems: normalizeLaborItems(laborItems),
+      discountAmount: Math.max(0, Number(discountAmount || 0)),
       beforePhotos: Array.isArray(beforePhotos) ? beforePhotos : [],
       status: jobType === 'CLAIM' ? 'WAIT_CLAIM_APPROVAL' : 'OPEN',
       createdBy: req.user._id,
@@ -116,12 +221,18 @@ async function createJob(req, res, next) {
       entity: 'ServiceJob',
       entityId: job._id,
       docNo: job.jobNo,
-      after: { jobType, claimCategory: job.claimCategory, vehicleInfo: job.vehicleInfo },
+      after: {
+        jobType,
+        claimCategory: job.claimCategory,
+        assignedMechanicId: job.assignedMechanicId,
+        vehicleInfo: job.vehicleInfo,
+        totalAmount: job.totalAmount,
+      },
     });
 
     res.status(201).json({
       success: true,
-      message: `เปิดใบงานศูนย์บริการเลขที่ ${job.jobNo} เรียบร้อยแล้ว`,
+      message: `เปิดใบงานช่างเลขที่ ${job.jobNo} เรียบร้อยแล้ว`,
       data: sanitizeForRole(job.toObject(), req.user.role),
     });
   } catch (err) {
@@ -141,9 +252,11 @@ async function updateJob(req, res, next) {
       status,
       claimCategory,
       claimReferenceNo,
+      assignedMechanicId,
       symptomOrRequest,
       mechanicNote,
       laborItems,
+      discountAmount,
       beforePhotos,
       afterPhotos,
       vehicleInfo,
@@ -154,9 +267,11 @@ async function updateJob(req, res, next) {
     }
     if (claimCategory !== undefined) job.claimCategory = claimCategory;
     if (claimReferenceNo !== undefined) job.claimReferenceNo = claimReferenceNo;
+    if (assignedMechanicId !== undefined) job.assignedMechanicId = assignedMechanicId || null;
     if (symptomOrRequest !== undefined) job.symptomOrRequest = symptomOrRequest;
     if (mechanicNote !== undefined) job.mechanicNote = mechanicNote;
-    if (Array.isArray(laborItems)) job.laborItems = laborItems;
+    if (Array.isArray(laborItems)) job.laborItems = normalizeLaborItems(laborItems);
+    if (discountAmount !== undefined) job.discountAmount = Math.max(0, Number(discountAmount || 0));
     if (Array.isArray(beforePhotos)) job.beforePhotos = beforePhotos;
     if (Array.isArray(afterPhotos)) job.afterPhotos = afterPhotos;
     if (vehicleInfo) job.vehicleInfo = { ...job.vehicleInfo.toObject(), ...vehicleInfo };
@@ -165,7 +280,7 @@ async function updateJob(req, res, next) {
 
     res.json({
       success: true,
-      message: 'อัปเดตข้อมูลใบงานเรียบร้อยแล้ว',
+      message: 'อัปเดตข้อมูลใบงานช่างเรียบร้อยแล้ว',
       data: sanitizeForRole(job.toObject(), req.user.role),
     });
   } catch (err) {
@@ -175,6 +290,13 @@ async function updateJob(req, res, next) {
 
 async function issuePartToJob(req, res, next) {
   try {
+    // Hard Rule: Mechanics cannot directly deduct stock; they MUST submit a Part Requisition for Inventory to issue
+    if (!['MANAGEMENT', 'INVENTORY'].includes(req.user.role)) {
+      throw createError(
+        403,
+        'ฝ่ายช่างไม่สามารถตัดสต็อกอะไหล่เองได้ กรุณาออก "ใบเบิกอะไหล่" เพื่อให้ฝ่ายสต็อกตรวจสอบและจ่ายอะไหล่'
+      );
+    }
     const { productId, qty, unitPrice } = req.body;
     const issueQty = Number(qty || 0);
     if (!productId || issueQty <= 0) {
@@ -252,11 +374,26 @@ async function issuePartToJob(req, res, next) {
 
 async function qcServiceJob(req, res, next) {
   try {
+    if (!['MANAGEMENT', 'INSPECTION'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายตรวจสอบรถ (QC) หรือฝ่ายบริหารเท่านั้นที่สามารถบันทึกผลตรวจ QC ใบงานได้');
+    }
     const { passed = true, qcNote = '' } = req.body;
     const job = await ServiceJob.findById(req.params.id);
     if (!job) throw createError(404, 'ไม่พบใบงานศูนย์บริการ');
     if (['COMPLETED', 'CANCELLED'].includes(job.status)) {
       throw createError(400, 'ใบงานนี้ปิดงานหรือยกเลิกแล้ว');
+    }
+    if (passed) {
+      const pendingReqs = await PartRequisition.countDocuments({
+        serviceJobId: job._id,
+        status: 'PENDING',
+      });
+      if (pendingReqs > 0) {
+        throw createError(
+          400,
+          `ยังมีใบเบิกอะไหล่ค้างรอฝ่ายสต็อกจ่ายจำนวน ${pendingReqs} ใบ กรุณาให้ฝ่ายสต็อกจ่ายหรือยกเลิกใบเบิกก่อนกดผ่าน QC`
+        );
+      }
     }
 
     job.status = passed ? 'QC_PASSED' : 'IN_PROGRESS';
@@ -288,6 +425,9 @@ async function qcServiceJob(req, res, next) {
 
 async function billServiceJob(req, res, next) {
   try {
+    if (!['MANAGEMENT', 'ACCOUNTING', 'SALES'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายบัญชี ฝ่ายขาย หรือฝ่ายบริหารเท่านั้นที่สามารถออกบิลปิดใบงานได้');
+    }
     const {
       billAs = 'TAX_INV_RECEIPT', // or 'AR_CLAIM'
       vatMode = 'INCLUSIVE',
@@ -312,15 +452,31 @@ async function billServiceJob(req, res, next) {
         unitPrice: p.unitPrice,
         amount: round2(p.qty * p.unitPrice),
       })),
-      ...(job.laborItems || []).map((l) => ({
-        description: `[ค่าบริการ] ${l.description}`,
-        qty: 1,
-        unitPrice: l.amount,
-        amount: round2(l.amount),
-      })),
+      ...(job.laborItems || []).map((l) => {
+        const qty = Math.max(1, Number(l.qty || 1));
+        const unitPrice =
+          l.unitPrice !== undefined && Number(l.unitPrice) > 0
+            ? Number(l.unitPrice)
+            : round2(Number(l.amount || 0) / qty);
+        return {
+          description: `[ค่าบริการ] ${l.code ? l.code + ' - ' : ''}${l.description}`,
+          qty,
+          unitPrice,
+          amount: round2(l.amount),
+        };
+      }),
     ];
 
-    const rawTotal = items.reduce((s, i) => s + i.amount, 0);
+    if (Number(job.discountAmount || 0) > 0) {
+      items.push({
+        description: 'ส่วนลดค่าบริการศูนย์บริการ',
+        qty: 1,
+        unitPrice: -round2(job.discountAmount),
+        amount: -round2(job.discountAmount),
+      });
+    }
+
+    const rawTotal = Math.max(0, items.reduce((s, i) => s + i.amount, 0));
     const isClaimAr = billAs === 'AR_CLAIM';
     if (isClaimAr && !['MANAGEMENT', 'ACCOUNTING'].includes(req.user.role)) {
       throw createError(403, 'เฉพาะฝ่ายบัญชีหรือฝ่ายบริหารเท่านั้นที่ออกเอกสารตั้งลูกหนี้งานเคลม (AR_CLAIM) ได้');

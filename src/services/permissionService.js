@@ -60,8 +60,14 @@ const MENU_DEFINITIONS = [
   {
     id: 'service-jobs',
     section: 'การขาย ส่งมอบ และศูนย์บริการ',
-    label: 'ศูนย์บริการ (ซ่อม/แต่ง/เคลม)',
-    description: 'เปิดใบงานซ่อม งานแต่ง งานเคลม เบิกอะไหล่ ตรวจ QC และออกบิล/ลูกหนี้เคลม',
+    label: 'ศูนย์บริการ & ใบงานช่าง',
+    description: 'เปิดใบงานช่าง (ซ่อม/แต่ง/เคลม), อ่านบัตรประชาชนลูกค้า, เลือกรายการบริการพร้อมราคา, ตรวจ QC และออกบิล',
+  },
+  {
+    id: 'part-requisitions',
+    section: 'การขาย ส่งมอบ และศูนย์บริการ',
+    label: 'ใบเบิกอะไหล่ (ช่าง / สต็อก)',
+    description: 'ฝ่ายช่างออกใบเบิกอะไหล่ก่อนทำงาน และฝ่ายสต็อกตรวจสอบอนุมัติจ่ายอะไหล่ตัดสต็อกอย่างเป็นระบบ',
   },
   {
     id: 'members',
@@ -112,10 +118,11 @@ const MANAGEMENT_ONLY_MENUS = ['permissions'];
 const DEFAULT_ROLE_MENUS = {
   [ROLES.MANAGEMENT]: [...ALL_MENU_IDS],
   [ROLES.PURCHASING]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'masters'],
-  [ROLES.INSPECTION]: ['dashboard', 'inspection', 'vehicles', 'inventory', 'deliveries', 'service-jobs'],
-  [ROLES.INVENTORY]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'service-jobs'],
+  [ROLES.INSPECTION]: ['dashboard', 'inspection', 'vehicles', 'inventory', 'deliveries', 'service-jobs', 'part-requisitions'],
+  [ROLES.INVENTORY]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'service-jobs', 'part-requisitions'],
   [ROLES.SALES]: ['dashboard', 'purchasing', 'vehicles', 'inventory', 'sales', 'pos', 'deliveries', 'service-jobs', 'members', 'masters'],
-  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'members', 'accounting', 'masters', 'audit-logs'],
+  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'part-requisitions', 'members', 'accounting', 'masters', 'audit-logs'],
+  [ROLES.MECHANIC]: ['dashboard', 'service-jobs', 'part-requisitions', 'inspection', 'members'],
 };
 
 let cachedMatrix = null;

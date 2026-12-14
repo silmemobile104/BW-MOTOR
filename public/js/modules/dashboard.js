@@ -52,17 +52,48 @@ export async function renderDashboard(container, { user, navigate, canSeeCosts }
           <div class="mt-1.5 text-xs text-slate-500">ซ่อม ${fmtInt(d.serviceJobsSummary?.repair)} • แต่ง ${fmtInt(d.serviceJobsSummary?.tuning)} • เคลม ${fmtInt(d.serviceJobsSummary?.claim)}</div>
         </div>
 
-        <div class="card p-5 cursor-pointer hover:border-blue-300 transition" data-go="${user.role === 'MANAGEMENT' ? 'approvals' : 'inspection'}">
+        <div class="card p-5 cursor-pointer hover:border-blue-300 transition" data-go="${
+          user.role === 'MANAGEMENT'
+            ? 'approvals'
+            : ['MECHANIC', 'INVENTORY'].includes(user.role)
+            ? 'part-requisitions'
+            : 'inspection'
+        }">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-slate-500 uppercase">${user.role === 'MANAGEMENT' ? 'รายการรออนุมัติ (Approval)' : 'ใบเตรียมรถ / QC ค้างตรวจ'}</span>
-            <span class="w-9 h-9 rounded-lg ${user.role === 'MANAGEMENT' && d.pendingApprovals?.total > 0 ? 'bg-rose-50 text-rose-700' : 'bg-blue-50 text-blue-700'} flex items-center justify-center">
-              <i data-lucide="${user.role === 'MANAGEMENT' ? 'shield-alert' : 'clipboard-check'}" class="w-5 h-5"></i>
+            <span class="text-xs font-semibold text-slate-500 uppercase">${
+              user.role === 'MANAGEMENT'
+                ? 'รายการรออนุมัติ (Approval)'
+                : ['MECHANIC', 'INVENTORY'].includes(user.role)
+                ? 'ใบเบิกอะไหล่รอจ่าย (REQ)'
+                : 'ใบเตรียมรถ / QC ค้างตรวจ'
+            }</span>
+            <span class="w-9 h-9 rounded-lg ${
+              (user.role === 'MANAGEMENT' && d.pendingApprovals?.total > 0) ||
+              (['MECHANIC', 'INVENTORY'].includes(user.role) && d.pendingRequisitionsCount > 0)
+                ? 'bg-rose-50 text-rose-700'
+                : 'bg-blue-50 text-blue-700'
+            } flex items-center justify-center">
+              <i data-lucide="${
+                user.role === 'MANAGEMENT'
+                  ? 'shield-alert'
+                  : ['MECHANIC', 'INVENTORY'].includes(user.role)
+                  ? 'clipboard-list'
+                  : 'clipboard-check'
+              }" class="w-5 h-5"></i>
             </span>
           </div>
-          <div class="mt-3 text-3xl font-display font-bold text-slate-900 tabular-nums">${fmtInt(user.role === 'MANAGEMENT' ? d.pendingApprovals?.total : d.openPrepsCount)} <span class="text-sm font-normal text-slate-500">รายการ</span></div>
+          <div class="mt-3 text-3xl font-display font-bold text-slate-900 tabular-nums">${fmtInt(
+            user.role === 'MANAGEMENT'
+              ? d.pendingApprovals?.total
+              : ['MECHANIC', 'INVENTORY'].includes(user.role)
+              ? d.pendingRequisitionsCount
+              : d.openPrepsCount
+          )} <span class="text-sm font-normal text-slate-500">รายการ</span></div>
           <div class="mt-1.5 text-xs text-slate-500">${
             user.role === 'MANAGEMENT'
               ? `ใบที่ 1/PO: ${d.pendingApprovals.appraisals} • ส่วนลด: ${d.pendingApprovals.discounts} • สต็อก: ${d.pendingApprovals.stockAdjusts} • VOID: ${d.pendingApprovals.voidDocs}`
+              : ['MECHANIC', 'INVENTORY'].includes(user.role)
+              ? `ใบเบิกอะไหล่ที่ฝ่ายช่างส่งให้ฝ่ายสต็อกพิจารณาตัดจ่าย`
               : `ใบตรวจรับและเตรียมรถ (PDI / เก็บงาน / ชุดแต่ง)`
           }</div>
         </div>

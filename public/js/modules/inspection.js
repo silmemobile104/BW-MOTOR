@@ -16,6 +16,7 @@ import {
   bindInStockProductPickers,
   refreshIcons,
 } from '../utils/ui.js';
+import { openPartRequisitionModal } from './partRequisitions.js';
 
 export async function renderInspection(container, { user, canSeeCosts }) {
   let activeTab = 'preps'; // 'preps' (Doc 2) | 'appraisals' (Doc 1 Used Inspection)
@@ -23,8 +24,9 @@ export async function renderInspection(container, { user, canSeeCosts }) {
   let prepTypeFilter = '';
 
   const canDoQC = ['MANAGEMENT', 'INSPECTION'].includes(user.role);
-  const canEditPrep = ['MANAGEMENT', 'INSPECTION', 'INVENTORY'].includes(user.role);
+  const canEditPrep = ['MANAGEMENT', 'INSPECTION', 'INVENTORY', 'MECHANIC'].includes(user.role);
   const canIssuePart = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
+  const canCreateReq = ['MANAGEMENT', 'MECHANIC', 'INSPECTION', 'INVENTORY'].includes(user.role);
   const canSetLabor = ['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(user.role);
 
   async function load() {
@@ -238,6 +240,11 @@ export async function renderInspection(container, { user, canSeeCosts }) {
           <div class="border border-slate-200 rounded-lg overflow-hidden">
             <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h4 class="font-display font-semibold text-slate-800">อะไหล่ / ชุดแต่งที่เบิกเข้าคันนี้ (คำนวณต้นทุนรายคันอัตโนมัติ)</h4>
+              ${
+                canCreateReq && prep.qcStatus !== 'QC_PASSED'
+                  ? `<button type="button" id="btn-prep-create-req" class="btn-secondary btn-sm text-[#1D4ED8] border-blue-200 hover:bg-blue-50"><i data-lucide="file-plus-2" class="w-3.5 h-3.5"></i> ออกใบเบิกอะไหล่ (REQ)</button>`
+                  : ''
+              }
             </div>
             <div class="p-3 space-y-3">
               <table class="data-table">
@@ -287,6 +294,8 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                   <button type="submit" class="btn-primary">ตัดเบิกเข้าคันนี้</button>
                 </form>
               `
+                  : canCreateReq && prep.qcStatus !== 'QC_PASSED'
+                  ? `<div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">ฝ่ายช่างต้องกดปุ่ม <strong>"ออกใบเบิกอะไหล่ (REQ)"</strong> ด้านบน เพื่อให้ฝ่ายสต็อกตรวจสอบและอนุมัติจ่ายตัดสต็อกเข้าคันนี้</div>`
                   : ''
               }
             </div>
@@ -384,6 +393,22 @@ export async function renderInspection(container, { user, canSeeCosts }) {
     renderChecklist();
 
     overlay.querySelector('#prep-print-btn').onclick = () => openPrintWindow('PREP', prep._id);
+
+    overlay.querySelector('#btn-prep-create-req')?.addEventListener('click', () => {
+      const vLabel = `${prep.vehicleId?.brand || ''} ${prep.vehicleId?.modelSnapshot?.modelName || ''} (${prep.vehicleId?.vin || '-'})`.trim();
+      openPartRequisitionModal({
+        refType: 'VEHICLE_PREP',
+        vehiclePrepId: prep._id,
+        refDocNo: prep.docNo,
+        vehicleLabel: vLabel,
+        lockRef: true,
+        onSaved: () => {
+          close();
+          load();
+          openPrepModal(prep._id);
+        },
+      });
+    });
 
     overlay.querySelector('#upload-before')?.addEventListener('change', async (e) => {
       if (!e.target.files.length) return;

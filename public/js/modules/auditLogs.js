@@ -17,7 +17,9 @@ export async function renderAuditLogs(container) {
           <option value="Vehicle">คลังรถ (VIN)</option>
           <option value="SalesDeal">ใบที่ 3 (งานขาย)</option>
           <option value="Delivery">ใบที่ 4 (ส่งมอบ)</option>
-          <option value="ServiceJob">ศูนย์บริการ</option>
+          <option value="ServiceJob">ศูนย์บริการ &amp; ใบงานช่าง</option>
+          <option value="PartRequisition">ใบเบิกอะไหล่ (REQ)</option>
+          <option value="ServiceCatalog">รายการค่าบริการช่าง</option>
           <option value="AccountingDoc">บัญชี/ภาษี/VOID</option>
           <option value="StockMovement">ปรับสต็อก</option>
           <option value="Customer">สมาชิก / ลูกค้า</option>

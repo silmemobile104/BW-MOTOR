@@ -17,14 +17,21 @@ const jobPartSchema = new mongoose.Schema(
     totalPrice: { type: Number, default: 0, min: 0 },
     issuedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     issuedAt: { type: Date, default: Date.now },
+    requisitionId: { type: mongoose.Schema.Types.ObjectId, ref: 'PartRequisition', default: null },
+    requisitionNo: { type: String, trim: true, default: '' },
   },
   { _id: true }
 );
 
 const laborItemSchema = new mongoose.Schema(
   {
+    serviceCatalogId: { type: mongoose.Schema.Types.ObjectId, ref: 'ServiceCatalog', default: null },
+    code: { type: String, trim: true, default: '' },
+    category: { type: String, trim: true, default: '' },
     description: { type: String, required: true, trim: true },
-    amount: { type: Number, required: true, min: 0 },
+    qty: { type: Number, default: 1, min: 1 },
+    unitPrice: { type: Number, default: 0, min: 0 },
+    amount: { type: Number, default: 0, min: 0 },
   },
   { _id: true }
 );
@@ -70,9 +77,15 @@ const serviceJobSchema = new mongoose.Schema(
       brand: { type: String, enum: [...BRANDS, 'OTHER'], default: 'HONDA' },
       model: { type: String, required: [true, 'กรุณาระบุรุ่นรถ'], trim: true },
       licensePlate: { type: String, default: '', trim: true },
+      licenseProvince: { type: String, default: '', trim: true },
       vin: { type: String, default: '', trim: true, uppercase: true },
       mileage: { type: Number, default: 0, min: 0 },
       color: { type: String, default: '', trim: true },
+    },
+    assignedMechanicId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     symptomOrRequest: {
       type: String,
@@ -106,6 +119,11 @@ const serviceJobSchema = new mongoose.Schema(
       min: 0,
     },
     totalLaborAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    discountAmount: {
       type: Number,
       default: 0,
       min: 0,
@@ -149,11 +167,30 @@ serviceJobSchema.pre('save', function recalcJobTotals(next) {
     (sum, p) => sum + Number(p.qty || 0) * Number(p.unitPrice || 0),
     0
   );
+  for (const l of this.laborItems || []) {
+    const qty = Math.max(1, Number(l.qty || 1));
+    l.qty = qty;
+    if (l.unitPrice !== undefined && l.unitPrice !== null) {
+      const up = Math.max(0, Number(l.unitPrice || 0));
+      l.unitPrice = up;
+      if (up > 0 || !l.amount) {
+        l.amount = Math.round(qty * up * 100) / 100;
+      } else if (l.amount > 0) {
+        l.unitPrice = Math.round((Number(l.amount) / qty) * 100) / 100;
+      }
+    } else if (l.amount > 0) {
+      l.unitPrice = Math.round((Number(l.amount) / qty) * 100) / 100;
+    } else {
+      l.unitPrice = 0;
+      l.amount = 0;
+    }
+  }
   this.totalLaborAmount = (this.laborItems || []).reduce(
     (sum, l) => sum + Number(l.amount || 0),
     0
   );
-  this.totalAmount = this.totalPartsAmount + this.totalLaborAmount;
+  const disc = Math.max(0, Number(this.discountAmount || 0));
+  this.totalAmount = Math.max(0, this.totalPartsAmount + this.totalLaborAmount - disc);
   next();
 });
 

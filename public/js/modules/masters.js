@@ -2,7 +2,10 @@ import { api } from '../api.js';
 import {
   escapeHtml,
   fmtMoney,
+  fmtInt,
   SUPPLIER_CATEGORY_LABELS,
+  SERVICE_CATEGORY_LABELS,
+  statusBadge,
 } from '../utils/format.js';
 import { toast, openModal, bindLiveSearch, refreshIcons } from '../utils/ui.js';
 import { readThaiIdCard } from '../utils/smartcard.js';
@@ -13,9 +16,11 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
   const canEditModels = ['MANAGEMENT', 'PURCHASING'].includes(user.role) || allowedMenus.includes('masters');
   const canEditFinances = ['MANAGEMENT', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('accounting');
   const canEditSuppliers = ['MANAGEMENT', 'PURCHASING', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('masters');
+  const canEditServices = ['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(user.role);
   let tab = user.role === 'PURCHASING' ? 'suppliers' : 'models';
   const modelFilter = { brand: '', search: '' };
   const supplierFilter = { category: '', search: '' };
+  const serviceFilter = { category: '', search: '' };
   let currentRows = [];
   let reqSeq = 0;
 
@@ -163,6 +168,85 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
     });
   }
 
+  function openServiceCatalogModal(item = null) {
+    const isEdit = Boolean(item);
+    openModal({
+      title: isEdit ? `แก้ไขรายการค่าบริการ — ${item.code}` : 'เพิ่มรายการค่าบริการช่างมาตรฐาน',
+      size: 'md',
+      bodyHtml: `
+        <form id="srv-cat-form" class="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <label class="form-label">รหัสบริการ *</label>
+            <input name="code" required value="${escapeHtml(item?.code || '')}" class="input-field uppercase font-mono" placeholder="SRV-OIL-03" />
+          </div>
+          <div>
+            <label class="form-label">หมวดบริการ *</label>
+            <select name="category" class="input-field">
+              ${Object.entries(SERVICE_CATEGORY_LABELS)
+                .map(
+                  ([k, lbl]) =>
+                    `<option value="${k}" ${(item?.category || 'MAINTENANCE') === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="col-span-2">
+            <label class="form-label">ชื่อรายการบริการ *</label>
+            <input name="name" required value="${escapeHtml(item?.name || '')}" class="input-field" placeholder="เช่น เปลี่ยนถ่ายน้ำมันเครื่อง + ตรวจเช็ก 15 จุด" />
+          </div>
+          <div>
+            <label class="form-label">ราคามาตรฐาน (บาท) *</label>
+            <input type="number" name="standardPrice" min="0" step="1" required value="${item?.standardPrice ?? 150}" class="input-field tabular-nums" />
+          </div>
+          <div>
+            <label class="form-label">เวลาโดยประมาณ (นาที)</label>
+            <input type="number" name="estimatedMinutes" min="0" value="${item?.estimatedMinutes ?? 30}" class="input-field tabular-nums" />
+          </div>
+          <div class="col-span-2">
+            <label class="form-label">รายละเอียด / ขอบเขตงาน</label>
+            <textarea name="description" rows="2" class="input-field" placeholder="รายละเอียดเพิ่มเติมของรายการบริการนี้">${escapeHtml(item?.description || '')}</textarea>
+          </div>
+          ${
+            isEdit
+              ? `<div class="col-span-2">
+                  <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input type="checkbox" name="isActive" ${item.isActive !== false ? 'checked' : ''} class="rounded border-slate-300" />
+                    เปิดใช้งานรายการบริการนี้ในหน้าใบงานช่าง
+                  </label>
+                </div>`
+              : ''
+          }
+        </form>
+      `,
+      footerHtml: `<button type="button" data-close-modal class="btn-secondary">ยกเลิก</button><button type="submit" form="srv-cat-form" class="btn-primary">บันทึกรายการบริการ</button>`,
+      onMount(ov, close) {
+        ov.querySelector('#srv-cat-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const payload = {
+              code: String(fd.get('code') || '').trim().toUpperCase(),
+              name: String(fd.get('name') || '').trim(),
+              category: fd.get('category'),
+              standardPrice: Number(fd.get('standardPrice') || 0),
+              estimatedMinutes: Number(fd.get('estimatedMinutes') || 0),
+              description: String(fd.get('description') || '').trim(),
+              isActive: isEdit ? ov.querySelector('[name="isActive"]')?.checked ?? true : true,
+            };
+            const r = isEdit
+              ? await api.put(`/api/service-catalog/${item._id}`, payload)
+              : await api.post('/api/service-catalog', payload);
+            toast(r.message);
+            close();
+            load();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      },
+    });
+  }
+
   function renderTabShell() {
     let tabContentShell = '<div id="masters-data-box"></div>';
 
@@ -203,12 +287,35 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
           <div id="masters-data-box" class="overflow-x-auto"></div>
         </div>
       `;
+    } else if (tab === 'services') {
+      tabContentShell = `
+        <div class="card overflow-hidden">
+          <div class="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-display text-sm font-semibold">รายการค่าบริการช่างมาตรฐาน (<span id="masters-count">0</span> รายการ)</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="srv-cat-filter" class="input-field w-48 py-1.5 text-xs">
+                <option value="">ทุกหมวดงานบริการ</option>
+                ${Object.entries(SERVICE_CATEGORY_LABELS)
+                  .map(
+                    ([k, lbl]) =>
+                      `<option value="${k}" ${serviceFilter.category === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`
+                  )
+                  .join('')}
+              </select>
+              <input id="srv-search-input" type="search" value="${escapeHtml(serviceFilter.search)}" placeholder="ค้นหารหัส, ชื่อรายการบริการ..." class="input-field w-56 py-1.5 text-xs" />
+              ${canEditServices ? `<button id="btn-add-srv" class="btn-primary btn-sm">+ เพิ่มรายการบริการ</button>` : ''}
+            </div>
+          </div>
+          <div id="masters-data-box" class="overflow-x-auto"></div>
+        </div>
+      `;
     }
 
     container.innerHTML = `
       <div class="space-y-4">
         <div class="inline-flex flex-wrap rounded-xl bg-white border border-slate-200 p-1 gap-1">
           <button type="button" data-mtab="models" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'models' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">รุ่นรถ</button>
+          <button type="button" data-mtab="services" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'services' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">รายการค่าบริการช่าง</button>
           <button type="button" data-mtab="finances" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'finances' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ไฟแนนซ์ภายนอก</button>
           ${canViewSuppliers ? `<button type="button" data-mtab="suppliers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'suppliers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">คู่ค้า / ดีลเลอร์</button>` : ''}
           <button type="button" data-mtab="settings" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'settings' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ตั้งค่าร้าน &amp; Drive</button>
@@ -245,6 +352,16 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
         load();
       });
       container.querySelector('#btn-add-sup')?.addEventListener('click', () => openSupplierModal(null));
+    } else if (tab === 'services') {
+      bindLiveSearch(container.querySelector('#srv-search-input'), (val) => {
+        serviceFilter.search = val;
+        load();
+      });
+      container.querySelector('#srv-cat-filter')?.addEventListener('change', (e) => {
+        serviceFilter.category = e.target.value;
+        load();
+      });
+      container.querySelector('#btn-add-srv')?.addEventListener('click', () => openServiceCatalogModal(null));
     }
     refreshIcons();
   }
@@ -360,6 +477,54 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
       `;
       dataBox.querySelectorAll('[data-edit-sup]').forEach((b) => {
         b.onclick = () => openSupplierModal(currentRows.find((x) => x._id === b.dataset.editSup));
+      });
+    } else if (tab === 'services') {
+      const res = await api.get('/api/service-catalog', serviceFilter);
+      if (seq !== reqSeq || tab !== 'services') return;
+      const rows = res.data || [];
+      currentRows = rows;
+      if (countEl) countEl.textContent = rows.length;
+      dataBox.innerHTML = `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>รหัส</th>
+              <th>ชื่อรายการบริการ / รายละเอียด</th>
+              <th>หมวดบริการ</th>
+              <th class="text-right">เวลาโดยประมาณ</th>
+              <th class="text-right">ราคามาตรฐาน</th>
+              <th>สถานะ</th>
+              ${canEditServices ? '<th class="text-right">จัดการ</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              rows.length
+                ? rows
+                    .map(
+                      (s) => `
+                <tr class="${s.isActive === false ? 'opacity-60 bg-slate-50' : ''}">
+                  <td class="font-mono text-xs font-semibold text-[#1D4ED8] whitespace-nowrap">${escapeHtml(s.code)}</td>
+                  <td>
+                    <div class="font-semibold text-slate-900">${escapeHtml(s.name)}</div>
+                    ${s.description ? `<div class="text-xs text-slate-500">${escapeHtml(s.description)}</div>` : ''}
+                  </td>
+                  <td class="text-xs whitespace-nowrap">${escapeHtml(SERVICE_CATEGORY_LABELS[s.category] || s.category)}</td>
+                  <td class="text-right tabular-nums text-xs text-slate-600 whitespace-nowrap">${fmtInt(s.estimatedMinutes || 0)} นาที</td>
+                  <td class="text-right tabular-nums font-bold text-slate-900 whitespace-nowrap">฿${fmtMoney(s.standardPrice)}</td>
+                  <td class="whitespace-nowrap">${s.isActive !== false ? statusBadge('APPROVED', 'เปิดใช้งาน') : statusBadge('REJECTED', 'ปิดใช้งาน')}</td>
+                  ${canEditServices ? `<td class="text-right whitespace-nowrap"><button type="button" data-edit-srv="${s._id}" class="btn-secondary btn-sm">แก้ไข</button></td>` : ''}
+                </tr>
+              `
+                    )
+                    .join('')
+                : `<tr><td colspan="${canEditServices ? 7 : 6}" class="text-center py-8 text-slate-400">ไม่พบรายการค่าบริการ</td></tr>`
+            }
+          </tbody>
+        </table>
+      `;
+      dataBox.querySelectorAll('[data-edit-srv]').forEach((b) => {
+        b.onclick = () => openServiceCatalogModal(currentRows.find((x) => x._id === b.dataset.editSrv));
       });
     } else if (tab === 'settings') {
       const res = await api.get('/api/settings');

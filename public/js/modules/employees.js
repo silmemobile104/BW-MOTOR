@@ -14,8 +14,8 @@ import {
   refreshIcons,
 } from '../utils/ui.js';
 
-const ROLE_ORDER = ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING'];
-const COST_RESTRICTED = new Set(['INSPECTION', 'INVENTORY', 'SALES']);
+const ROLE_ORDER = ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING', 'MECHANIC'];
+const COST_RESTRICTED = new Set(['INSPECTION', 'INVENTORY', 'SALES', 'MECHANIC']);
 
 const ROLE_BADGE_STYLES = {
   MANAGEMENT: 'bg-indigo-50 text-indigo-700 border-indigo-200',
@@ -24,6 +24,7 @@ const ROLE_BADGE_STYLES = {
   INVENTORY: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   SALES: 'bg-blue-50 text-[#1D4ED8] border-blue-200',
   ACCOUNTING: 'bg-purple-50 text-purple-700 border-purple-200',
+  MECHANIC: 'bg-orange-50 text-orange-800 border-orange-200',
 };
 
 async function copyText(text, successMsg = 'คัดลอกข้อความเรียบร้อยแล้ว') {
@@ -79,7 +80,7 @@ export async function renderEmployees(container, { user, navigate }) {
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <input id="emp-search" type="search" value="" placeholder="ค้นหา Username, ชื่อ-นามสกุล..." class="input-field w-72 max-w-full" />
           <select id="emp-role" class="input-field w-44">
-            <option value="">ทุกฝ่าย (6 ฝ่าย)</option>
+            <option value="">ทุกฝ่าย (7 ฝ่าย)</option>
             ${ROLE_ORDER.map((r) => `<option value="${r}">${escapeHtml(ROLE_LABELS[r])}</option>`).join('')}
           </select>
           <select id="emp-status" class="input-field w-40">

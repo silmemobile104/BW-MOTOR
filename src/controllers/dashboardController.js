@@ -4,6 +4,7 @@ const PurchaseAppraisal = require('../models/PurchaseAppraisal');
 const VehiclePrep = require('../models/VehiclePrep');
 const SalesDeal = require('../models/SalesDeal');
 const ServiceJob = require('../models/ServiceJob');
+const PartRequisition = require('../models/PartRequisition');
 const AccountingDoc = require('../models/AccountingDoc');
 const StockMovement = require('../models/StockMovement');
 const Setting = require('../models/Setting');
@@ -32,6 +33,7 @@ async function getDashboard(req, res, next) {
       pendingVoidDocs,
       openPreps,
       activeJobsAgg,
+      pendingRequisitionsCount,
       recentDeals,
     ] = await Promise.all([
       Vehicle.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
@@ -60,6 +62,7 @@ async function getDashboard(req, res, next) {
         { $match: { status: { $nin: ['COMPLETED', 'CANCELLED'] } } },
         { $group: { _id: '$jobType', count: { $sum: 1 } } },
       ]),
+      PartRequisition.countDocuments({ status: 'PENDING' }),
       SalesDeal.find({ status: { $ne: 'CANCELLED' } })
         .populate('customerId', 'fullName phone')
         .populate('vehicleId', 'brand modelSnapshot color vin condition status')
@@ -97,6 +100,7 @@ async function getDashboard(req, res, next) {
       })),
       lowStockProducts,
       openPrepsCount: openPreps,
+      pendingRequisitionsCount,
       serviceJobsSummary: {
         repair: jobsByType.REPAIR || 0,
         tuning: jobsByType.TUNING || 0,

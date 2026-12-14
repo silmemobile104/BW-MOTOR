@@ -48,6 +48,7 @@ export const ROLE_LABELS = {
   INVENTORY: 'ฝ่ายสต็อก',
   SALES: 'ฝ่ายขาย',
   ACCOUNTING: 'ฝ่ายบัญชี',
+  MECHANIC: 'ฝ่ายช่าง',
 };
 
 export const STATUS_CONFIG = {
@@ -83,12 +84,13 @@ export const STATUS_CONFIG = {
   PARTIAL: { label: 'บางส่วน', tone: 'amber' },
   RECEIVED: { label: 'รับเข้าครบแล้ว', tone: 'emerald' },
 
-  // Service Job
+  // Service Job & Part Requisition
   OPEN: { label: 'เปิดใบงาน', tone: 'sky' },
   WAIT_PARTS: { label: 'รออะไหล่', tone: 'amber' },
   WAIT_CLAIM_APPROVAL: { label: 'รอผลอนุมัติเคลม', tone: 'amber' },
   COMPLETED: { label: 'ปิดงานแล้ว', tone: 'emerald' },
   ACTIVE: { label: 'กำลังดำเนินการ', tone: 'sky' },
+  ISSUED: { label: 'จ่ายอะไหล่แล้ว', tone: 'emerald' },
 
   // Accounting
   UNPAID: { label: 'ค้างชำระ/รอรับเงิน', tone: 'rose' },
@@ -200,6 +202,28 @@ export const CLAIM_CATEGORY_LABELS = {
   OEM_HONDA_YAMAHA: 'เคลมศูนย์ (Honda/Yamaha)',
   INSURANCE: 'เคลมบริษัทประกันภัย',
   SHOP_WARRANTY: 'รับประกันร้าน BW MOTOR',
+};
+
+export const SERVICE_CATEGORY_LABELS = {
+  MAINTENANCE: 'บำรุงรักษา / เช็กระยะ',
+  REPAIR: 'งานซ่อมเครื่อง / ช่วงล่าง / ไฟ',
+  TUNING: 'งานแต่ง / ติดตั้งชุดแต่ง',
+  CARE: 'ล้าง / เคลือบสี / ดูแลรถ',
+  CLAIM: 'งานเคลม',
+  OTHER: 'บริการอื่นๆ',
+};
+
+export const PART_REQ_STATUS_LABELS = {
+  PENDING: 'รอฝ่ายสต็อกจ่ายอะไหล่',
+  ISSUED: 'จ่ายอะไหล่แล้ว (ตัดสต็อก)',
+  REJECTED: 'ปฏิเสธใบเบิก',
+  CANCELLED: 'ยกเลิกใบเบิก',
+};
+
+export const PART_REQ_REF_LABELS = {
+  SERVICE_JOB: 'ใบงานช่าง (JOB)',
+  VEHICLE_PREP: 'ใบเตรียมรถ (ใบที่ 2)',
+  GENERAL: 'เบิกใช้งานแผนกช่าง',
 };
 
 // รายชื่อครบ 77 จังหวัด + เบตง (รวม 78 ป้ายทะเบียนตามกรมการขนส่งทางบก)

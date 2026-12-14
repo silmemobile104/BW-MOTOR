@@ -31,15 +31,16 @@ const Product = require('../src/models/Product');
 const SYNC_MODE = process.argv.includes('--sync');
 
 // ============================================================================
-// 1. บัญชีพนักงานเริ่มต้น 6 ฝ่าย (RBAC) — รหัสผ่านเริ่มต้น: 123456
+// 1. บัญชีพนักงานเริ่มต้น 7 ฝ่าย (RBAC) — รหัสผ่านเริ่มต้น: 123456
 // ============================================================================
 const SEED_USERS = [
   { username: 'admin_mgmt', fullName: 'ผู้บริหารโชว์รูม (ฝ่ายบริหาร)', role: 'MANAGEMENT' },
   { username: 'purchasing1', fullName: 'เจ้าหน้าที่ฝ่ายจัดซื้อ', role: 'PURCHASING' },
-  { username: 'qc1', fullName: 'ช่างเทคนิค / ฝ่ายตรวจสอบรถ', role: 'INSPECTION' },
+  { username: 'qc1', fullName: 'เจ้าหน้าที่ตรวจสอบคุณภาพ (QC)', role: 'INSPECTION' },
   { username: 'stock1', fullName: 'เจ้าหน้าที่คลังและสต็อก', role: 'INVENTORY' },
   { username: 'sales1', fullName: 'ที่ปรึกษาการขาย (ฝ่ายขาย)', role: 'SALES' },
   { username: 'acc1', fullName: 'เจ้าหน้าที่ฝ่ายบัญชีและการเงิน', role: 'ACCOUNTING' },
+  { username: 'mechanic1', fullName: 'ช่างเทคนิค (ฝ่ายช่าง)', role: 'MECHANIC' },
 ];
 
 // ============================================================================

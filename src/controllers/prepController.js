@@ -1,4 +1,5 @@
 const VehiclePrep = require('../models/VehiclePrep');
+const PartRequisition = require('../models/PartRequisition');
 const Vehicle = require('../models/Vehicle');
 const Product = require('../models/Product');
 const PurchaseAppraisal = require('../models/PurchaseAppraisal');
@@ -169,6 +170,12 @@ async function updatePrep(req, res, next) {
  */
 async function issuePartToPrep(req, res, next) {
   try {
+    if (!['MANAGEMENT', 'INVENTORY'].includes(req.user.role)) {
+      throw createError(
+        403,
+        'เฉพาะฝ่ายสต็อกหรือฝ่ายบริหารเท่านั้นที่ตัดสต็อกอะไหล่ได้ ฝ่ายช่างกรุณาออก "ใบเบิกอะไหล่" เพื่อให้ฝ่ายสต็อกจ่ายอะไหล่'
+      );
+    }
     const { productId, qty } = req.body;
     const issueQty = Number(qty || 0);
     if (!productId || issueQty <= 0) {
@@ -248,6 +255,9 @@ async function issuePartToPrep(req, res, next) {
  */
 async function updatePrepLaborCost(req, res, next) {
   try {
+    if (!['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายบริหาร ฝ่ายบัญชี หรือฝ่ายจัดซื้อเท่านั้นที่สามารถบันทึกค่าแรง/ค่าซ่อมภายนอกได้');
+    }
     const { externalLaborCost, externalLaborNote = '' } = req.body;
     const prep = await VehiclePrep.findById(req.params.id);
     if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
@@ -287,6 +297,9 @@ async function updatePrepLaborCost(req, res, next) {
  */
 async function submitQC(req, res, next) {
   try {
+    if (!['MANAGEMENT', 'INSPECTION'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายตรวจสอบรถ (QC) หรือฝ่ายบริหารเท่านั้นที่สามารถอนุมัติผลตรวจ QC ได้');
+    }
     const { qcStatus, qcNote = '', checklistItems } = req.body;
     if (!['QC_PASSED', 'QC_FAILED', 'IN_PROGRESS'].includes(qcStatus)) {
       throw createError(400, 'สถานะ QC ไม่ถูกต้อง');
@@ -303,6 +316,17 @@ async function submitQC(req, res, next) {
     if (!vehicle) throw createError(404, 'ไม่พบรถที่เชื่อมโยงกับใบเตรียมรถนี้');
 
     if (qcStatus === 'QC_PASSED') {
+      const pendingReqs = await PartRequisition.countDocuments({
+        vehiclePrepId: prep._id,
+        status: 'PENDING',
+      });
+      if (pendingReqs > 0) {
+        throw createError(
+          400,
+          `ยังมีใบเบิกอะไหล่ค้างรอฝ่ายสต็อกจ่ายจำนวน ${pendingReqs} ใบ กรุณาให้ฝ่ายสต็อกจ่ายหรือยกเลิกใบเบิกก่อนอนุมัติผ่าน QC`
+        );
+      }
+
       // HARD LOCK #2: Check Doc 1 Approval before marking READY_FOR_SALE
       if (['NEW_PDI', 'USED_RECON'].includes(prep.prepType) && vehicle.sourceAppraisalId) {
         const doc1 = await PurchaseAppraisal.findById(vehicle.sourceAppraisalId);

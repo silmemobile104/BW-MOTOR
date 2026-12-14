@@ -11,6 +11,8 @@ import {
   PAYMENT_TYPE_LABELS,
   CHECKLIST_STATUS_LABELS,
   CLAIM_CATEGORY_LABELS,
+  PART_REQ_STATUS_LABELS,
+  PART_REQ_REF_LABELS,
 } from '../utils/format.js';
 import { parseThaiAddress, calcAgeFromIso } from '../utils/smartcard.js';
 
@@ -657,25 +659,29 @@ function renderPaymentVoucher(d) {
   `;
 }
 
-// 7. ใบงานศูนย์บริการ (Job Card: ซ่อม / แต่ง / เคลม)
+// 7. ใบงานศูนย์บริการ / ใบงานช่าง (Job Card: ซ่อม / แต่ง / เคลม)
 function renderServiceJob(j) {
   const c = j.customerId || {};
   const v = j.vehicleInfo || {};
+  const plateFull = [v.licensePlate, v.licenseProvince].filter(Boolean).join(' ') || '-';
+  const discountAmount = Number(j.discountAmount || 0);
+  const mechanicName = j.assignedMechanicId?.fullName || '';
+
   return `
     ${headerBlock({
-      title: `ใบงานศูนย์บริการ (${DOC_TYPE_LABELS[j.jobType] || j.jobType})`,
-      subtitle: j.jobType === 'CLAIM' ? `งานเคลม: ${CLAIM_CATEGORY_LABELS[j.claimCategory] || j.claimCategory} ${j.claimReferenceNo ? '(' + j.claimReferenceNo + ')' : ''}` : 'SERVICE JOB CARD',
+      title: `ใบงานช่าง / ศูนย์บริการ (${DOC_TYPE_LABELS[j.jobType] || j.jobType})`,
+      subtitle: j.jobType === 'CLAIM' ? `งานเคลม: ${CLAIM_CATEGORY_LABELS[j.claimCategory] || j.claimCategory} ${j.claimReferenceNo ? '(' + j.claimReferenceNo + ')' : ''}` : 'MECHANIC SERVICE JOB CARD',
       docNo: j.jobNo,
       date: j.createdAt,
     })}
 
     <div class="info-grid">
       <div class="info-row"><span class="info-label">ชื่อลูกค้า:</span><span class="font-bold">${escapeHtml(c.fullName || '-')}</span></div>
-      <div class="info-row"><span class="info-label">เบอร์โทรศัพท์:</span><span>${escapeHtml(c.phone || '-')}</span></div>
+      <div class="info-row"><span class="info-label">เบอร์โทร / บัตร:</span><span class="tabular-nums">${escapeHtml(c.phone || '-')} ${c.idCardOrTaxId ? '• ' + escapeHtml(c.idCardOrTaxId) : ''}</span></div>
       <div class="info-row"><span class="info-label">ยี่ห้อ / รุ่นรถ:</span><span class="font-bold">${escapeHtml(v.brand || '-')} ${escapeHtml(v.model || '-')}</span></div>
-      <div class="info-row"><span class="info-label">ทะเบียน / เลขไมล์:</span><span>${escapeHtml(v.licensePlate || '-')} / ${fmtInt(v.mileage)} กม.</span></div>
+      <div class="info-row"><span class="info-label">ทะเบียน / เลขไมล์:</span><span>${escapeHtml(plateFull)} / ${fmtInt(v.mileage)} กม.</span></div>
       <div class="info-row"><span class="info-label">เลขตัวถัง (VIN):</span><span class="tabular-nums">${escapeHtml(v.vin || '-')}</span></div>
-      <div class="info-row"><span class="info-label">สถานะใบงาน:</span><span class="font-bold">${escapeHtml(statusLabel(j.status))}</span></div>
+      <div class="info-row"><span class="info-label">ช่างผู้รับผิดชอบ:</span><span class="font-bold">${escapeHtml(mechanicName || '-')} • สถานะ: ${escapeHtml(statusLabel(j.status))}</span></div>
     </div>
 
     <div class="note-box" style="margin-bottom:10px;">
@@ -683,10 +689,10 @@ function renderServiceJob(j) {
       <div style="margin-top:4px;"><strong>บันทึกการตรวจวิเคราะห์ของช่าง / QC:</strong> ${escapeHtml(j.mechanicNote || '-')} ${j.qcNote ? ' | QC: ' + escapeHtml(j.qcNote) : ''}</div>
     </div>
 
-    <div class="section-title">รายการอะไหล่ ชุดแต่ง และค่าบริการ</div>
+    <div class="section-title">รายการอะไหล่ ชุดแต่ง และรายการให้บริการของช่าง</div>
     <table class="print-table">
       <thead>
-        <tr><th style="width:45px;" class="text-center">ลำดับ</th><th>รายการอะไหล่ / ค่าบริการ</th><th style="width:70px;" class="text-right">จำนวน</th><th style="width:110px;" class="text-right">ราคา/หน่วย</th><th style="width:120px;" class="text-right">จำนวนเงิน</th></tr>
+        <tr><th style="width:45px;" class="text-center">ลำดับ</th><th>รายการอะไหล่ / รายการให้บริการ</th><th style="width:70px;" class="text-right">จำนวน</th><th style="width:110px;" class="text-right">ราคา/หน่วย</th><th style="width:120px;" class="text-right">จำนวนเงิน</th></tr>
       </thead>
       <tbody>
         ${(j.issuedParts || [])
@@ -694,30 +700,33 @@ function renderServiceJob(j) {
             (p, idx) => `
           <tr>
             <td class="text-center">${idx + 1}</td>
-            <td>[อะไหล่] ${escapeHtml(p.sku ? p.sku + ' - ' : '')}${escapeHtml(p.name)}</td>
+            <td>[อะไหล่] ${escapeHtml(p.sku ? p.sku + ' - ' : '')}${escapeHtml(p.name)}${p.requisitionNo ? ` <span style="font-size:10.5px; color:#475569;">(ใบเบิก ${escapeHtml(p.requisitionNo)})</span>` : ''}</td>
             <td class="text-right tabular-nums">${fmtInt(p.qty)}</td>
             <td class="text-right tabular-nums">${fmtMoney(p.unitPrice)}</td>
-            <td class="text-right tabular-nums">${fmtMoney(p.qty * p.unitPrice)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(Number(p.qty || 0) * Number(p.unitPrice || 0))}</td>
           </tr>
         `
           )
           .join('')}
         ${(j.laborItems || [])
-          .map(
-            (l, idx) => `
+          .map((l, idx) => {
+            const qty = Math.max(1, Number(l.qty || 1));
+            const unitPrice = l.unitPrice !== undefined ? Number(l.unitPrice) : Number(l.amount || 0);
+            const lineAmt = l.amount !== undefined ? Number(l.amount) : qty * unitPrice;
+            return `
           <tr>
             <td class="text-center">${(j.issuedParts || []).length + idx + 1}</td>
-            <td>[ค่าบริการ] ${escapeHtml(l.description)}</td>
-            <td class="text-right">1</td>
-            <td class="text-right tabular-nums">${fmtMoney(l.amount)}</td>
-            <td class="text-right tabular-nums">${fmtMoney(l.amount)}</td>
+            <td>[บริการช่าง] ${l.code ? escapeHtml(l.code) + ' - ' : ''}${escapeHtml(l.description)}</td>
+            <td class="text-right tabular-nums">${fmtInt(qty)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(unitPrice)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(lineAmt)}</td>
           </tr>
-        `
-          )
+        `;
+          })
           .join('')}
         ${
           !(j.issuedParts || []).length && !(j.laborItems || []).length
-            ? '<tr><td colspan="5" class="text-center">- ยังไม่มีรายการอะไหล่หรือค่าบริการ -</td></tr>'
+            ? '<tr><td colspan="5" class="text-center">- ยังไม่มีรายการอะไหล่หรือรายการให้บริการ -</td></tr>'
             : ''
         }
       </tbody>
@@ -725,20 +734,115 @@ function renderServiceJob(j) {
 
     <div class="totals-wrap">
       <div class="baht-text-box">
-        <div><strong>ยอดค่าใช้จ่ายรวม (ตัวอักษร):</strong></div>
+        <div><strong>ยอดค่าใช้จ่ายสุทธิ (ตัวอักษร):</strong></div>
         <div class="font-bold" style="font-size:14px; margin-top:3px;">(${bahtText(j.totalAmount)})</div>
       </div>
       <table class="totals-table tabular-nums">
         <tr><td>รวมค่าอะไหล่/ชุดแต่ง</td><td class="text-right">${fmtMoney(j.totalPartsAmount)}</td></tr>
-        <tr><td>รวมค่าแรง/ค่าบริการ</td><td class="text-right">${fmtMoney(j.totalLaborAmount)}</td></tr>
-        <tr class="grand-row"><td>รวมเป็นเงินทั้งสิ้น</td><td class="text-right">${fmtMoney(j.totalAmount)}</td></tr>
+        <tr><td>รวมค่าแรง/ค่าบริการช่าง</td><td class="text-right">${fmtMoney(j.totalLaborAmount)}</td></tr>
+        ${discountAmount > 0 ? `<tr><td>หัก ส่วนลดพิเศษ</td><td class="text-right">-${fmtMoney(discountAmount)}</td></tr>` : ''}
+        <tr class="grand-row"><td>รวมเป็นเงินสุทธิ</td><td class="text-right">${fmtMoney(j.totalAmount)}</td></tr>
       </table>
     </div>
 
     ${signatureBlock([
       { role: 'ลูกค้า / ผู้ส่งซ่อม', name: c.fullName },
-      { role: 'ผู้รับรถ / เปิดใบงาน', name: j.createdBy?.fullName },
+      { role: 'ช่างผู้รับผิดชอบ / เปิดใบงาน', name: mechanicName || j.createdBy?.fullName },
       { role: 'ช่างผู้ตรวจ QC', name: j.qcBy?.fullName },
+    ])}
+  `;
+}
+
+// 10. ใบเบิกอะไหล่ / ชุดแต่ง (Part Requisition: ฝ่ายช่าง → ฝ่ายสต็อก)
+function renderPartRequisition(r) {
+  const refLabel = PART_REQ_REF_LABELS[r.refType] || r.refType || '-';
+  const statusText = PART_REQ_STATUS_LABELS[r.status] || statusLabel(r.status);
+  const items = Array.isArray(r.items) ? r.items : [];
+  const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
+  const grandTotal =
+    r.totalAmount !== undefined
+      ? Number(r.totalAmount)
+      : items.reduce((s, it) => s + Number(it.totalPrice ?? Number(it.qty || 0) * Number(it.unitPrice || 0)), 0);
+
+  return `
+    ${r.status === 'CANCELLED' || r.status === 'REJECTED' ? `<div class="void-stamp">${r.status === 'REJECTED' ? 'ไม่อนุมัติ / REJECTED' : 'ยกเลิก / CANCELLED'}</div>` : ''}
+    ${headerBlock({
+      title: 'ใบเบิกอะไหล่ / ชุดแต่ง (PART REQUISITION)',
+      subtitle: 'เอกสารขอเบิกและอนุมัติจ่ายอะไหล่ระหว่างฝ่ายช่างและฝ่ายสต็อก',
+      docNo: r.reqNo,
+      date: r.requestedAt || r.createdAt,
+    })}
+
+    <div class="info-grid">
+      <div class="info-row"><span class="info-label">ประเภทการเบิก:</span><span class="font-bold">${escapeHtml(refLabel)}</span></div>
+      <div class="info-row"><span class="info-label">เอกสารอ้างอิง:</span><span class="tabular-nums font-bold">${escapeHtml(r.refDocNo || '-')}</span></div>
+      <div class="info-row"><span class="info-label">รถ / ทะเบียน / VIN:</span><span>${escapeHtml(r.vehicleLabel || '-')}</span></div>
+      <div class="info-row"><span class="info-label">สถานะใบเบิก:</span><span class="font-bold">${escapeHtml(statusText)}</span></div>
+      <div class="info-row"><span class="info-label">ช่างผู้ขอเบิก:</span><span>${escapeHtml(r.requestedBy?.fullName || '-')} (${fmtDate(r.requestedAt || r.createdAt, true)})</span></div>
+      <div class="info-row"><span class="info-label">ฝ่ายสต็อกผู้จ่าย:</span><span>${escapeHtml(r.issuedBy?.fullName || '-')} ${r.issuedAt ? '(' + fmtDate(r.issuedAt, true) + ')' : ''}</span></div>
+    </div>
+
+    <div class="note-box" style="margin-bottom:10px;">
+      <div><strong>เหตุผล / รายละเอียดงานที่ขอเบิก:</strong> ${escapeHtml(r.purpose || '-')}</div>
+      ${r.note ? `<div style="margin-top:4px;"><strong>หมายเหตุเพิ่มเติม:</strong> ${escapeHtml(r.note)}</div>` : ''}
+      ${r.rejectReason ? `<div style="margin-top:4px; color:#be123c; font-weight:700;">เหตุผลที่ไม่อนุมัติ/ยกเลิก: ${escapeHtml(r.rejectReason)}</div>` : ''}
+    </div>
+
+    <div class="section-title">รายการอะไหล่ / ชุดแต่งที่ขอเบิก (รวม ${fmtInt(items.length)} รายการ / ${fmtInt(totalQty)} ชิ้น)</div>
+    <table class="print-table">
+      <thead>
+        <tr>
+          <th style="width:45px;" class="text-center">ลำดับ</th>
+          <th style="width:115px;">รหัสสินค้า (SKU)</th>
+          <th>ชื่ออะไหล่ / ชุดแต่ง</th>
+          <th style="width:65px;" class="text-right">จำนวน</th>
+          <th style="width:60px;" class="text-center">หน่วย</th>
+          <th style="width:95px;" class="text-right">ราคาขาย/หน่วย</th>
+          <th style="width:105px;" class="text-right">รวมเป็นเงิน</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          items.length
+            ? items
+                .map((it, idx) => {
+                  const lineTotal =
+                    it.totalPrice !== undefined
+                      ? Number(it.totalPrice)
+                      : Number(it.qty || 0) * Number(it.unitPrice || 0);
+                  return `
+                <tr>
+                  <td class="text-center">${idx + 1}</td>
+                  <td class="tabular-nums">${escapeHtml(it.sku || '-')}</td>
+                  <td>${escapeHtml(it.name)}${it.note ? `<div style="font-size:10.5px; color:#64748b;">${escapeHtml(it.note)}</div>` : ''}</td>
+                  <td class="text-right tabular-nums font-bold">${fmtInt(it.qty)}</td>
+                  <td class="text-center">${escapeHtml(it.unit || 'ชิ้น')}</td>
+                  <td class="text-right tabular-nums">${fmtMoney(it.unitPrice)}</td>
+                  <td class="text-right tabular-nums">${fmtMoney(lineTotal)}</td>
+                </tr>
+              `;
+                })
+                .join('')
+            : '<tr><td colspan="7" class="text-center">- ไม่มีรายการอะไหล่ -</td></tr>'
+        }
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <div class="baht-text-box">
+        <div><strong>มูลค่าอะไหล่ตามราคาขายรวม (ตัวอักษร):</strong></div>
+        <div class="font-bold" style="font-size:14px; margin-top:3px;">(${bahtText(grandTotal)})</div>
+      </div>
+      <table class="totals-table tabular-nums">
+        <tr><td>จำนวนชิ้นที่ขอเบิกรวม</td><td class="text-right">${fmtInt(totalQty)} ชิ้น</td></tr>
+        <tr class="grand-row"><td>มูลค่าอะไหล่รวมสุทธิ</td><td class="text-right">${fmtMoney(grandTotal)}</td></tr>
+      </table>
+    </div>
+
+    ${signatureBlock([
+      { role: 'ช่างผู้ขอเบิกอะไหล่', name: r.requestedBy?.fullName },
+      { role: 'ฝ่ายสต็อกผู้จ่ายอะไหล่', name: r.issuedBy?.fullName },
+      { role: 'ผู้ตรวจสอบ / หัวหน้าช่าง', name: '' },
     ])}
   `;
 }
@@ -1408,6 +1512,9 @@ function renderSheet() {
     case 'SERVICE_JOB':
       sheet.innerHTML = renderServiceJob(currentData);
       break;
+    case 'PART_REQUISITION':
+      sheet.innerHTML = renderPartRequisition(currentData);
+      break;
     case 'BLANK_SALE_CONTRACT':
       sheet.innerHTML = renderBlankSaleContract(false, transferFormData);
       break;
@@ -1511,6 +1618,7 @@ async function init() {
     TAX_INVOICE: `/api/accounting/${docId}`,
     PAYMENT_VOUCHER: `/api/accounting/${docId}`,
     SERVICE_JOB: `/api/service-jobs/${docId}`,
+    PART_REQUISITION: `/api/part-requisitions/${docId}`,
   };
 
   if (!endpointMap[docType] || !docId) {
@@ -1526,9 +1634,9 @@ async function init() {
     ]);
     shop = settingsRes.data.shopProfile || {};
     currentData = docRes.data;
-    document.title = `${currentData.docNo || currentData.jobNo || docType} — พิมพ์ A4 BW MOTOR`;
+    document.title = `${currentData.docNo || currentData.jobNo || currentData.reqNo || docType} — พิมพ์ A4 BW MOTOR`;
     document.getElementById('toolbar-title').textContent = `เอกสารพิมพ์ A4: ${
-      currentData.docNo || currentData.jobNo || ''
+      currentData.docNo || currentData.jobNo || currentData.reqNo || ''
     }`;
     renderSheet();
   } catch (err) {

@@ -17,6 +17,8 @@ const prepCtrl = require('../controllers/prepController');
 const salesCtrl = require('../controllers/salesController');
 const deliveryCtrl = require('../controllers/deliveryController');
 const jobCtrl = require('../controllers/serviceJobController');
+const serviceCatalogCtrl = require('../controllers/serviceCatalogController');
+const partReqCtrl = require('../controllers/partRequisitionController');
 const accCtrl = require('../controllers/accountingController');
 const approvalCtrl = require('../controllers/approvalController');
 const auditCtrl = require('../controllers/auditController');
@@ -77,9 +79,22 @@ router.post('/permissions/reset', authorizeRoles(ROLES.MANAGEMENT), permCtrl.res
 router.get('/settings', authorizeRoles(...ALL_ROLES), masterCtrl.getSettings);
 router.put('/settings', authorizeRoles(ROLES.MANAGEMENT), masterCtrl.updateSettings);
 
+router.get('/users/mechanics', authorizeRoles(...ALL_ROLES), masterCtrl.listMechanics);
 router.get('/users', authorizeMenus('employees'), masterCtrl.listUsers);
 router.post('/users', authorizeMenus('employees'), masterCtrl.createUser);
 router.put('/users/:id', authorizeMenus('employees'), masterCtrl.updateUser);
+
+router.get('/service-catalog', authorizeRoles(...ALL_ROLES), serviceCatalogCtrl.listServiceCatalog);
+router.post(
+  '/service-catalog',
+  authorizeMenus('masters', 'service-jobs', 'accounting'),
+  serviceCatalogCtrl.createServiceCatalogItem
+);
+router.put(
+  '/service-catalog/:id',
+  authorizeMenus('masters', 'service-jobs', 'accounting'),
+  serviceCatalogCtrl.updateServiceCatalogItem
+);
 
 router.get('/bike-models', authorizeRoles(...ALL_ROLES), masterCtrl.listBikeModels);
 router.post('/bike-models', authorizeMenus('masters', 'purchasing'), masterCtrl.createBikeModel);
@@ -134,7 +149,7 @@ router.post('/vehicles/:id/photos', authorizeMenus('vehicles', 'inspection'), ve
 // --- Products & Stock Movements (คลังอะไหล่ / ชุดแต่ง / ผลิตภัณฑ์ดูแลรถ) ---
 router.get(
   '/products',
-  authorizeMenus('inventory', 'pos', 'sales', 'purchasing', 'inspection', 'service-jobs'),
+  authorizeMenus('inventory', 'pos', 'sales', 'purchasing', 'inspection', 'service-jobs', 'part-requisitions'),
   productCtrl.listProducts
 );
 router.post('/products', authorizeMenus('inventory', 'purchasing'), productCtrl.createProduct);
@@ -166,12 +181,12 @@ router.post('/purchases/:id/receive', authorizeMenus('purchasing', 'inventory'),
 // --- Document 2: Vehicle Preps & QC (ใบที่ 2) ---
 router.get(
   '/preps',
-  authorizeMenus('inspection', 'vehicles', 'deliveries', 'sales', 'purchasing'),
+  authorizeMenus('inspection', 'vehicles', 'deliveries', 'sales', 'purchasing', 'part-requisitions'),
   prepCtrl.listPreps
 );
 router.get(
   '/preps/:id',
-  authorizeMenus('inspection', 'vehicles', 'deliveries', 'sales', 'purchasing'),
+  authorizeMenus('inspection', 'vehicles', 'deliveries', 'sales', 'purchasing', 'part-requisitions'),
   prepCtrl.getPrep
 );
 router.post('/preps', authorizeMenus('inspection', 'inventory', 'sales'), prepCtrl.createPrep);
@@ -207,14 +222,46 @@ router.get('/deliveries', authorizeMenus('deliveries', 'sales', 'vehicles', 'acc
 router.get('/deliveries/:id', authorizeMenus('deliveries', 'sales', 'vehicles', 'accounting'), deliveryCtrl.getDelivery);
 router.post('/deliveries', authorizeMenus('deliveries'), deliveryCtrl.createDelivery);
 
-// --- Service Jobs (ซ่อม / แต่ง / เคลม) ---
-router.get('/service-jobs', authorizeMenus('service-jobs', 'accounting', 'inventory'), jobCtrl.listJobs);
-router.get('/service-jobs/:id', authorizeMenus('service-jobs', 'accounting', 'inventory'), jobCtrl.getJob);
+// --- Service Jobs (ศูนย์บริการ & ใบงานช่าง: ซ่อม / แต่ง / เคลม) ---
+router.get('/service-jobs', authorizeMenus('service-jobs', 'part-requisitions', 'accounting', 'inventory'), jobCtrl.listJobs);
+router.get('/service-jobs/:id', authorizeMenus('service-jobs', 'part-requisitions', 'accounting', 'inventory'), jobCtrl.getJob);
 router.post('/service-jobs', authorizeMenus('service-jobs'), jobCtrl.createJob);
 router.put('/service-jobs/:id', authorizeMenus('service-jobs'), jobCtrl.updateJob);
 router.post('/service-jobs/:id/issue-part', authorizeMenus('service-jobs', 'inventory'), jobCtrl.issuePartToJob);
 router.put('/service-jobs/:id/qc', authorizeMenus('service-jobs', 'inspection'), jobCtrl.qcServiceJob);
 router.post('/service-jobs/:id/bill', authorizeMenus('service-jobs', 'accounting'), jobCtrl.billServiceJob);
+
+// --- Part Requisitions (ใบเบิกอะไหล่: ช่างขอเบิก -> ฝ่ายสต็อกอนุมัติจ่ายตัดสต็อก) ---
+router.get(
+  '/part-requisitions',
+  authorizeMenus('part-requisitions', 'service-jobs', 'inspection', 'inventory', 'accounting'),
+  partReqCtrl.listRequisitions
+);
+router.get(
+  '/part-requisitions/:id',
+  authorizeMenus('part-requisitions', 'service-jobs', 'inspection', 'inventory', 'accounting'),
+  partReqCtrl.getRequisition
+);
+router.post(
+  '/part-requisitions',
+  authorizeMenus('part-requisitions', 'service-jobs', 'inspection', 'inventory'),
+  partReqCtrl.createRequisition
+);
+router.post(
+  '/part-requisitions/:id/issue',
+  authorizeMenus('part-requisitions', 'inventory'),
+  partReqCtrl.issueRequisition
+);
+router.put(
+  '/part-requisitions/:id/reject',
+  authorizeMenus('part-requisitions', 'inventory'),
+  partReqCtrl.rejectRequisition
+);
+router.put(
+  '/part-requisitions/:id/cancel',
+  authorizeMenus('part-requisitions', 'service-jobs', 'inspection'),
+  partReqCtrl.cancelRequisition
+);
 
 // --- Accounting & Finance (เอกสารบัญชี, ภาษี VAT, AR/AP, PV, Daily Recon, P&L) ---
 router.get('/accounting/reconciliation', authorizeMenus('accounting'), accCtrl.getDailyReconciliation);

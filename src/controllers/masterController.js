@@ -19,6 +19,26 @@ function sanitizeUserRecord(u) {
   return obj;
 }
 
+async function listMechanics(req, res, next) {
+  try {
+    const staff = await User.find({
+      isActive: true,
+      role: { $in: ['MECHANIC', 'INSPECTION', 'MANAGEMENT'] },
+    })
+      .select('fullName role username')
+      .sort({ role: 1, fullName: 1 })
+      .lean();
+    // Put MECHANIC role first
+    staff.sort((a, b) => {
+      const rank = (r) => (r === 'MECHANIC' ? 0 : r === 'INSPECTION' ? 1 : 2);
+      return rank(a.role) - rank(b.role) || a.fullName.localeCompare(b.fullName, 'th');
+    });
+    res.json({ success: true, data: staff });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function listUsers(req, res, next) {
   try {
     const { search, role, status } = req.query;
@@ -575,6 +595,7 @@ async function updateSettings(req, res, next) {
 }
 
 module.exports = {
+  listMechanics,
   listUsers,
   createUser,
   updateUser,

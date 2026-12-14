@@ -207,7 +207,7 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
             นโยบายความปลอดภัยที่ระบบล็อกไว้อัตโนมัติ
           </div>
           <div>• <strong>ป้องกันการล็อกตัวเอง:</strong> ฝ่ายบริหารจะถูกคงสิทธิ์เมนู <em>แดชบอร์ดภาพรวม</em>, <em>ข้อมูลหลัก &amp; ตั้งค่า</em> และ <em>จัดการสิทธิ์เมนู</em> ไว้เสมอ</div>
-          <div>• <strong>การปกป้องข้อมูลต้นทุนและกำไร:</strong> ตำแหน่ง <em>ฝ่ายตรวจสอบรถ (INSPECTION)</em>, <em>ฝ่ายสต็อก (INVENTORY)</em> และ <em>ฝ่ายขาย (SALES)</em> จะยังคงถูกซ่อนฟิลด์ต้นทุนซื้อและกำไรสุทธิในระดับ API หลังบ้านเสมอ</div>
+          <div>• <strong>การปกป้องข้อมูลต้นทุนและกำไร:</strong> ตำแหน่ง <em>ฝ่ายตรวจสอบรถ (INSPECTION)</em>, <em>ฝ่ายสต็อก (INVENTORY)</em>, <em>ฝ่ายขาย (SALES)</em> และ <em>ฝ่ายช่าง (MECHANIC)</em> จะยังคงถูกซ่อนฟิลด์ต้นทุนซื้อและกำไรสุทธิในระดับ API หลังบ้านเสมอ</div>
           <div>• <strong>การมีผลใช้งาน:</strong> เมื่อบันทึกแล้ว พนักงานที่กำลังใช้งานอยู่จะถูกจำกัด/เปิดสิทธิ์ระดับ API ทันที และแถบเมนู Sidebar จะอัปเดตเมื่อรีเฟรชหน้าจอหรือเข้าสู่ระบบใหม่</div>
         </div>
       </div>
@@ -274,7 +274,7 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
     container.querySelector('#btn-perm-reset')?.addEventListener('click', async () => {
       const ok = await confirmDialog({
         title: 'คืนค่าสิทธิ์เมนูเป็นค่ามาตรฐานเริ่มต้น?',
-        message: 'สิทธิ์การเข้าถึงเมนูของทุกตำแหน่ง (ทั้ง 6 ฝ่าย) จะถูกย้อนกลับไปเป็นค่ามาตรฐานเริ่มต้นของระบบ BW MOTOR ทันที',
+        message: 'สิทธิ์การเข้าถึงเมนูของทุกตำแหน่ง (ทั้ง 7 ฝ่าย) จะถูกย้อนกลับไปเป็นค่ามาตรฐานเริ่มต้นของระบบ BW MOTOR ทันที',
         confirmText: 'ยืนยันคืนค่าเริ่มต้น',
         tone: 'primary',
       });

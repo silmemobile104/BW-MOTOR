@@ -12,6 +12,7 @@ import { renderSales } from './modules/sales.js';
 import { renderPos } from './modules/pos.js';
 import { renderDeliveries } from './modules/deliveries.js';
 import { renderServiceJobs } from './modules/serviceJobs.js';
+import { renderPartRequisitions } from './modules/partRequisitions.js';
 import { renderMembers } from './modules/members.js';
 import { renderAccounting } from './modules/accounting.js';
 import { renderMasters } from './modules/masters.js';
@@ -19,7 +20,7 @@ import { renderEmployees } from './modules/employees.js';
 import { renderPermissions } from './modules/permissions.js';
 import { renderAuditLogs } from './modules/auditLogs.js';
 
-const ALL = ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING'];
+const ALL = ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING', 'MECHANIC'];
 
 const MENU_CONFIG = [
   {
@@ -59,7 +60,7 @@ const MENU_CONFIG = [
         label: 'ตรวจสภาพ & QC (ใบที่ 2)',
         subtitle: 'ตรวจสภาพรถมือ 2 (ใบที่ 1) และตรวจรับเตรียมรถ PDI / เก็บงาน / QC ชุดแต่ง (ใบที่ 2)',
         icon: 'clipboard-check',
-        roles: ['MANAGEMENT', 'INSPECTION', 'INVENTORY', 'ACCOUNTING', 'PURCHASING'],
+        roles: ['MANAGEMENT', 'INSPECTION', 'INVENTORY', 'ACCOUNTING', 'PURCHASING', 'MECHANIC'],
         render: renderInspection,
       },
       {
@@ -67,7 +68,7 @@ const MENU_CONFIG = [
         label: 'คลังรถรายคัน (VIN)',
         subtitle: 'จัดการสต็อกรถ Honda & Yamaha, สถานะเล่มเขียว/จดทะเบียน/พ.ร.บ. และรถค้างสต็อก',
         icon: 'bike',
-        roles: ALL,
+        roles: ['MANAGEMENT', 'PURCHASING', 'INSPECTION', 'INVENTORY', 'SALES', 'ACCOUNTING'],
         render: renderVehicles,
       },
       {
@@ -109,18 +110,26 @@ const MENU_CONFIG = [
       },
       {
         id: 'service-jobs',
-        label: 'ศูนย์บริการ (ซ่อม/แต่ง/เคลม)',
-        subtitle: 'เปิดใบงานซ่อม งานแต่ง งานเคลม เบิกอะไหล่ ตรวจ QC และออกบิล/ลูกหนี้เคลม',
+        label: 'ศูนย์บริการ & ใบงานช่าง',
+        subtitle: 'เปิดใบงานช่างอ่านบัตรลูกค้า เลือกรายการบริการพร้อมราคา ออกใบเบิกอะไหล่ ตรวจ QC และออกบิล',
         icon: 'wrench',
-        roles: ['MANAGEMENT', 'SALES', 'INSPECTION', 'INVENTORY', 'ACCOUNTING'],
+        roles: ['MANAGEMENT', 'MECHANIC', 'SALES', 'INSPECTION', 'INVENTORY', 'ACCOUNTING'],
         render: renderServiceJobs,
+      },
+      {
+        id: 'part-requisitions',
+        label: 'ใบเบิกอะไหล่ (ช่าง / สต็อก)',
+        subtitle: 'ฝ่ายช่างออกใบเบิกอะไหล่ (REQ) เพื่อให้ฝ่ายสต็อกอนุมัติจ่ายและตัดสต็อกเข้าใบงาน/ใบเตรียมรถ',
+        icon: 'clipboard-list',
+        roles: ['MANAGEMENT', 'MECHANIC', 'INVENTORY', 'INSPECTION', 'ACCOUNTING'],
+        render: renderPartRequisitions,
       },
       {
         id: 'members',
         label: 'สมาชิก',
         subtitle: 'ฐานข้อมูลสมาชิก / ลูกค้า บุคคลธรรมดาและนิติบุคคล พร้อมอ่านบัตรประชาชนอัตโนมัติ',
         icon: 'contact',
-        roles: ['MANAGEMENT', 'SALES', 'ACCOUNTING'],
+        roles: ['MANAGEMENT', 'SALES', 'ACCOUNTING', 'MECHANIC'],
         render: renderMembers,
       },
     ],
@@ -183,7 +192,7 @@ export const appState = {
 const flatMenu = MENU_CONFIG.flatMap((s) => s.items);
 
 export function canSeeCosts() {
-  return appState.user && !['INSPECTION', 'INVENTORY', 'SALES'].includes(appState.user.role);
+  return appState.user && !['INSPECTION', 'INVENTORY', 'SALES', 'MECHANIC'].includes(appState.user.role);
 }
 
 export function hasMenuAccess(menuId) {
