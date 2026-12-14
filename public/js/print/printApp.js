@@ -29,12 +29,15 @@ let transferFormData = null;
 function headerBlock({ title, subtitle, docNo, date, showCopy = false }) {
   return `
     <div class="doc-header">
-      <div>
-        <h1 class="shop-brand">${escapeHtml(shop.shopName || 'BW MOTOR')}</h1>
-        <div class="shop-meta">
-          <div>${escapeHtml(shop.branchName || 'สำนักงานใหญ่')} • โทร. ${escapeHtml(shop.phone || '-')}</div>
-          <div>${escapeHtml(shop.address || '')}</div>
-          <div>เลขประจำตัวผู้เสียภาษีอากร: <strong class="tabular-nums">${escapeHtml(shop.taxId || '-')}</strong></div>
+      <div class="shop-brand-wrap">
+        <img src="/img/bw-motor-logo.png" alt="BW MOTOR" class="shop-logo" />
+        <div>
+          <h1 class="shop-brand">${escapeHtml(shop.shopName || 'BW MOTOR')}</h1>
+          <div class="shop-meta">
+            <div>${escapeHtml(shop.branchName || 'สำนักงานใหญ่')} • โทร. ${escapeHtml(shop.phone || '-')}</div>
+            <div>${escapeHtml(shop.address || '')}</div>
+            <div>เลขประจำตัวผู้เสียภาษีอากร: <strong class="tabular-nums">${escapeHtml(shop.taxId || '-')}</strong></div>
+          </div>
         </div>
       </div>
       <div class="doc-title-box">

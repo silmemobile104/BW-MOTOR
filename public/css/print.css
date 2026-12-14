@@ -88,9 +88,24 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 14px;
   border-bottom: 2px solid #0f172a;
   padding-bottom: 10px;
   margin-bottom: 12px;
+}
+
+.shop-brand-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.shop-logo {
+  height: 48px;
+  width: auto;
+  object-fit: contain;
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .shop-brand {
