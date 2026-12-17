@@ -17,6 +17,10 @@ import {
   bindLiveSearch,
   renderProvincePicker,
   bindProvincePickers,
+  renderSearchableSelect,
+  bindSearchableSelect,
+  renderCatalogProductPicker,
+  bindCatalogProductPickers,
   refreshIcons,
 } from '../utils/ui.js';
 import {
@@ -661,6 +665,14 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
 
   function openNewBikePoModal() {
     const bikeDealers = suppliers.filter((s) => s.category === 'BIKE_DEALER');
+    const supplierList = bikeDealers.length ? bikeDealers : suppliers;
+    const supplierOptions = supplierList.map((s) => ({
+      value: s._id,
+      label: s.name,
+      sublabel: [s.contactPerson, s.phone].filter(Boolean).join(' • '),
+      searchText: `${s.name} ${s.contactPerson || ''} ${s.phone || ''} ${s.taxId || ''}`,
+    }));
+
     const modelGroupKey = (m) => `${m.brand}||${m.modelName}`;
     const modelGroups = [];
     const seenGroup = new Set();
@@ -671,43 +683,58 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
         modelGroups.push({ key: k, brand: m.brand, modelName: m.modelName });
       }
     });
+    const groupOptions = modelGroups.map((g) => ({
+      value: g.key,
+      label: `${g.brand} ${g.modelName}`,
+      badge: g.brand,
+      searchText: `${g.brand} ${g.modelName}`,
+    }));
 
-    const getVariantsByGroup = (groupKey) => bikeModels.filter((m) => modelGroupKey(m) === groupKey);
-    const makeRowFromModel = (m) => ({
-      groupKey: m ? modelGroupKey(m) : '',
-      bikeModelId: m?._id || '',
-      color: m?.colors?.[0] || '',
-      qty: 1,
-      unitCost: Math.round((m?.standardPrice || 60000) * 0.87),
+    const getVariantsByGroup = (groupKey) =>
+      groupKey ? bikeModels.filter((m) => modelGroupKey(m) === groupKey) : [];
+    const makeEmptyRow = () => ({
+      groupKey: '',
+      bikeModelId: '',
+      color: '',
+      qty: '',
+      unitCost: '',
     });
 
-    let lineItems = [makeRowFromModel(bikeModels[0])];
+    let selectedSupplierId = '';
+    let lineItems = [makeEmptyRow()];
 
     openModal({
       title: 'สร้างใบสั่งซื้อรถจักรยานยนต์ใหม่ (NEW_BIKE_PO)',
+      subtitle: 'ทุกช่องเลือก (คู่ค้า, รุ่นรถ, รุ่นย่อย, สี) สามารถพิมพ์ค้นหาและคลิกเลือกได้ทันที',
       size: 'xl',
       bodyHtml: `
         <form id="bike-po-form" class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="form-label">คู่ค้า / ผู้จำหน่ายรถ *</label>
-              <select name="supplierId" required class="input-field">
-                ${(bikeDealers.length ? bikeDealers : suppliers)
-                  .map((s) => `<option value="${s._id}">${escapeHtml(s.name)}</option>`)
-                  .join('')}
-              </select>
+              ${renderSearchableSelect({
+                id: 'bike-po-supplier-ss',
+                name: 'supplierId',
+                value: '',
+                label: '',
+                placeholder: 'พิมพ์ค้นหาชื่อคู่ค้า / ผู้จำหน่ายรถ...',
+              })}
             </div>
             <div>
               <label class="form-label">หมายเหตุ</label>
               <input name="note" class="input-field" placeholder="เช่น สั่งรถล็อตเดือนนี้" />
             </div>
           </div>
-          <div class="border border-slate-200 rounded-lg overflow-hidden">
-            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <div class="border border-slate-200 rounded-lg overflow-visible">
+            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 rounded-t-lg flex items-center justify-between">
               <span class="text-xs font-semibold text-slate-700">รายการรถที่สั่งซื้อ</span>
               <button type="button" id="add-bike-row" class="btn-secondary btn-sm">+ เพิ่มรุ่นรถ</button>
             </div>
             <div id="bike-po-rows" class="p-3 space-y-2.5"></div>
+            <div class="px-3 py-2.5 bg-slate-50 border-t border-slate-200 rounded-b-lg flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+              <span id="bike-po-count" class="text-slate-600 font-medium"></span>
+              <span class="font-bold text-[#1D4ED8] text-sm">ยอดสั่งซื้อรวม: <span id="bike-po-total">฿0.00</span></span>
+            </div>
           </div>
         </form>
       `,
@@ -717,56 +744,80 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
       `,
       onMount(overlay, close) {
         const rowsEl = overlay.querySelector('#bike-po-rows');
+
+        bindSearchableSelect(overlay.querySelector('#bike-po-supplier-ss'), {
+          options: supplierOptions,
+          value: selectedSupplierId,
+          emptyText: 'ไม่พบคู่ค้าที่ค้นหา',
+          onSelect: (val) => {
+            selectedSupplierId = val;
+          },
+        });
+
+        function updateTotals() {
+          const totalUnits = lineItems.reduce((s, it) => s + Number(it.qty || 0), 0);
+          const totalAmt = lineItems.reduce(
+            (s, it) => s + Number(it.qty || 0) * Number(it.unitCost || 0),
+            0
+          );
+          const cntEl = overlay.querySelector('#bike-po-count');
+          const totEl = overlay.querySelector('#bike-po-total');
+          if (cntEl) cntEl.textContent = `${lineItems.length} รายการ (${fmtInt(totalUnits)} คัน)`;
+          if (totEl) totEl.textContent = `฿${fmtMoney(totalAmt)}`;
+        }
+
         function renderRows() {
           rowsEl.innerHTML = lineItems
             .map((item, idx) => {
               const variants = getVariantsByGroup(item.groupKey);
-              const selectedModel =
-                variants.find((v) => v._id === item.bikeModelId) || variants[0] || null;
-              const colorListId = `po-bike-colors-${idx}`;
-              const colorOpts = (selectedModel?.colors || [])
-                .map((c) => `<option value="${escapeHtml(c)}"></option>`)
-                .join('');
+              const selectedGroup = modelGroups.find((g) => g.key === item.groupKey) || null;
+              const selectedModel = variants.find((v) => v._id === item.bikeModelId) || null;
+              const variantLabel = selectedModel
+                ? `${selectedModel.subModel || 'รุ่นมาตรฐาน'}${selectedModel.modelCode ? ` (${selectedModel.modelCode})` : ''}`
+                : '';
 
               return `
             <div class="p-3 rounded-lg bg-slate-50/70 border border-slate-200/80 space-y-2">
               <div class="grid grid-cols-12 gap-2 items-end">
                 <div class="col-span-12 sm:col-span-5">
-                  <label class="text-[11px] font-medium text-slate-600">รุ่นรถ</label>
-                  <select data-idx="${idx}" data-field="groupKey" class="input-field text-xs">
-                    ${modelGroups
-                      .map(
-                        (g) =>
-                          `<option value="${escapeHtml(g.key)}" ${g.key === item.groupKey ? 'selected' : ''}>${escapeHtml(g.brand)} ${escapeHtml(g.modelName)}</option>`
-                      )
-                      .join('')}
-                  </select>
+                  <label class="text-[11px] font-medium text-slate-600">รุ่นรถ *</label>
+                  ${renderSearchableSelect({
+                    id: `bike-po-group-${idx}`,
+                    value: item.groupKey,
+                    label: selectedGroup ? `${selectedGroup.brand} ${selectedGroup.modelName}` : '',
+                    placeholder: 'พิมพ์ค้นหารุ่นรถ เช่น PCX, Wave, NMAX...',
+                    inputClass: 'text-xs bg-white',
+                  })}
                 </div>
                 <div class="col-span-12 sm:col-span-7">
                   <label class="text-[11px] font-medium text-slate-600">รุ่นย่อย *</label>
-                  <select data-idx="${idx}" data-field="bikeModelId" required class="input-field text-xs">
-                    ${variants
-                      .map(
-                        (v) =>
-                          `<option value="${v._id}" ${v._id === item.bikeModelId ? 'selected' : ''}>${escapeHtml(v.subModel || 'รุ่นมาตรฐาน')} ${v.modelCode ? `(${escapeHtml(v.modelCode)})` : ''}</option>`
-                      )
-                      .join('')}
-                  </select>
+                  ${renderSearchableSelect({
+                    id: `bike-po-var-${idx}`,
+                    value: item.bikeModelId,
+                    label: variantLabel,
+                    placeholder: 'พิมพ์ค้นหารุ่นย่อย หรือรหัสรุ่น...',
+                    inputClass: 'text-xs bg-white',
+                  })}
                 </div>
               </div>
               <div class="grid grid-cols-12 gap-2 items-end">
                 <div class="col-span-12 sm:col-span-5">
                   <label class="text-[11px] font-medium text-slate-600">สี</label>
-                  <input data-idx="${idx}" data-field="color" list="${colorListId}" value="${escapeHtml(item.color)}" placeholder="เลือกหรือพิมพ์สีรถ" class="input-field text-xs" />
-                  <datalist id="${colorListId}">${colorOpts}</datalist>
+                  ${renderSearchableSelect({
+                    id: `bike-po-color-${idx}`,
+                    value: item.color,
+                    label: item.color,
+                    placeholder: 'พิมพ์ค้นหา หรือระบุสีรถ...',
+                    inputClass: 'text-xs bg-white',
+                  })}
                 </div>
                 <div class="col-span-5 sm:col-span-2">
-                  <label class="text-[11px] font-medium text-slate-600">จำนวน (คัน)</label>
-                  <input type="number" min="1" data-idx="${idx}" data-field="qty" value="${item.qty}" class="input-field text-xs tabular-nums" />
+                  <label class="text-[11px] font-medium text-slate-600">จำนวน (คัน) *</label>
+                  <input type="number" min="1" required data-idx="${idx}" data-field="qty" value="${item.qty}" placeholder="จำนวน" class="input-field bg-white text-xs tabular-nums" />
                 </div>
                 <div class="col-span-6 sm:col-span-4">
                   <label class="text-[11px] font-medium text-slate-600">ราคาทุน/คัน (บาท)</label>
-                  <input type="number" min="0" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" class="input-field text-xs tabular-nums" />
+                  <input type="number" min="0" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" placeholder="ระบุราคาทุน" class="input-field bg-white text-xs tabular-nums" />
                 </div>
                 <div class="col-span-1 text-right">
                   <button type="button" data-del="${idx}" class="p-2 text-rose-600 hover:bg-rose-50 rounded" title="ลบรายการ">&times;</button>
@@ -777,33 +828,78 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
             })
             .join('');
 
+          lineItems.forEach((item, idx) => {
+            const variants = getVariantsByGroup(item.groupKey);
+            const selectedModel = variants.find((v) => v._id === item.bikeModelId) || null;
+            const variantOptions = variants.map((v) => ({
+              value: v._id,
+              label: `${v.subModel || 'รุ่นมาตรฐาน'}${v.modelCode ? ` (${v.modelCode})` : ''}`,
+              sublabel: `${v.cc ? `${v.cc} cc • ` : ''}ราคากลาง ฿${fmtMoney(v.standardPrice || 0)}`,
+              searchText: `${v.brand} ${v.modelName} ${v.subModel || ''} ${v.modelCode || ''} ${v.cc || ''}`,
+            }));
+            const colorOptions = (selectedModel?.colors || []).map((c) => ({
+              value: c,
+              label: c,
+              searchText: c,
+            }));
+
+            bindSearchableSelect(rowsEl.querySelector(`#bike-po-group-${idx}`), {
+              options: groupOptions,
+              value: item.groupKey,
+              emptyText: 'ไม่พบรุ่นรถที่ค้นหา',
+              onSelect: (val) => {
+                lineItems[idx].groupKey = val;
+                lineItems[idx].bikeModelId = '';
+                lineItems[idx].color = '';
+                lineItems[idx].unitCost = '';
+                renderRows();
+                if (!val) {
+                  rowsEl.querySelector(`#bike-po-group-${idx} [data-ss-input]`)?.focus();
+                } else {
+                  rowsEl.querySelector(`#bike-po-var-${idx} [data-ss-input]`)?.focus();
+                }
+              },
+            });
+
+            bindSearchableSelect(rowsEl.querySelector(`#bike-po-var-${idx}`), {
+              options: variantOptions,
+              value: item.bikeModelId,
+              emptyText: item.groupKey ? 'ไม่พบรุ่นย่อยในรุ่นรถนี้' : 'กรุณาเลือกรุ่นรถก่อน',
+              onSelect: (val) => {
+                const found = bikeModels.find((m) => m._id === val);
+                lineItems[idx].bikeModelId = val;
+                lineItems[idx].color = '';
+                if (found?.standardPrice && !lineItems[idx].unitCost) {
+                  lineItems[idx].unitCost = Math.round(found.standardPrice * 0.87);
+                } else if (!val) {
+                  lineItems[idx].unitCost = '';
+                }
+                renderRows();
+                if (!val) {
+                  rowsEl.querySelector(`#bike-po-var-${idx} [data-ss-input]`)?.focus();
+                }
+              },
+            });
+
+            bindSearchableSelect(rowsEl.querySelector(`#bike-po-color-${idx}`), {
+              options: colorOptions,
+              value: item.color,
+              allowCustom: true,
+              emptyText: item.bikeModelId
+                ? 'ไม่พบสีมาตรฐาน — พิมพ์ชื่อสีเองได้ทันที'
+                : 'เลือกรุ่นย่อยเพื่อดูสีมาตรฐาน หรือพิมพ์สีเองได้',
+              onSelect: (val) => {
+                lineItems[idx].color = String(val || '').trim();
+              },
+            });
+          });
+
           rowsEl.querySelectorAll('[data-field]').forEach((inp) => {
-            inp.onchange = () => {
+            inp.oninput = () => {
               const i = Number(inp.dataset.idx);
               const f = inp.dataset.field;
-              if (f === 'groupKey') {
-                const nextVariants = getVariantsByGroup(inp.value);
-                const firstVar = nextVariants[0] || null;
-                lineItems[i].groupKey = inp.value;
-                lineItems[i].bikeModelId = firstVar?._id || '';
-                lineItems[i].color = firstVar?.colors?.[0] || '';
-                if (firstVar?.standardPrice) {
-                  lineItems[i].unitCost = Math.round(firstVar.standardPrice * 0.87);
-                }
-                renderRows();
-              } else if (f === 'bikeModelId') {
-                const found = bikeModels.find((m) => m._id === inp.value);
-                lineItems[i].bikeModelId = inp.value;
-                if (found) {
-                  lineItems[i].color = found.colors?.[0] || lineItems[i].color;
-                  if (found.standardPrice) {
-                    lineItems[i].unitCost = Math.round(found.standardPrice * 0.87);
-                  }
-                }
-                renderRows();
-              } else {
-                lineItems[i][f] = f === 'qty' || f === 'unitCost' ? Number(inp.value) : inp.value;
-              }
+              lineItems[i][f] = inp.value;
+              updateTotals();
             };
           });
 
@@ -814,27 +910,44 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
               renderRows();
             };
           });
+
+          updateTotals();
+          refreshIcons();
         }
         renderRows();
 
         overlay.querySelector('#add-bike-row').onclick = () => {
-          lineItems.push(makeRowFromModel(bikeModels[0]));
+          lineItems.push(makeEmptyRow());
           renderRows();
+          rowsEl.querySelector(`#bike-po-group-${lineItems.length - 1} [data-ss-input]`)?.focus();
         };
 
         overlay.querySelector('#bike-po-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          const supplierId = String(fd.get('supplierId') || selectedSupplierId || '').trim();
+          if (!supplierId) {
+            toast('กรุณาค้นหาและเลือกคู่ค้า / ผู้จำหน่ายรถก่อนบันทึก', 'warning');
+            return;
+          }
+          if (lineItems.some((it) => !it.bikeModelId)) {
+            toast('กรุณาเลือกรุ่นรถและรุ่นย่อยให้ครบทุกรายการ', 'warning');
+            return;
+          }
+          if (lineItems.some((it) => Number(it.qty || 0) <= 0)) {
+            toast('กรุณาระบุจำนวนสั่งซื้อ (คัน) มากกว่า 0 ทุกรายการ', 'warning');
+            return;
+          }
           try {
             const r = await api.post('/api/purchases', {
               docType: 'NEW_BIKE_PO',
-              supplierId: fd.get('supplierId'),
+              supplierId,
               note: fd.get('note') || '',
               items: lineItems.map(({ bikeModelId, color, qty, unitCost }) => ({
                 bikeModelId,
                 color,
-                qty,
-                unitCost,
+                qty: Number(qty),
+                unitCost: Number(unitCost || 0),
               })),
             });
             toast(r.message);
@@ -850,33 +963,56 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
 
   function openNewPartsPoModal() {
     const partsSuppliers = suppliers.filter((s) => s.category === 'PARTS');
-    let lineItems = [{ productId: products[0]?._id || '', qty: 5, unitCost: products[0]?.avgCost || 100 }];
+    const supplierList = partsSuppliers.length ? partsSuppliers : suppliers;
+    const supplierOptions = supplierList.map((s) => ({
+      value: s._id,
+      label: s.name,
+      sublabel: [s.contactPerson, s.phone].filter(Boolean).join(' • '),
+      searchText: `${s.name} ${s.contactPerson || ''} ${s.phone || ''} ${s.taxId || ''}`,
+    }));
+
+    let selectedSupplierId = '';
+    let lineItems = [
+      {
+        productId: '',
+        displayText: '',
+        qty: '',
+        unitCost: '',
+      },
+    ];
 
     openModal({
       title: 'สร้างใบสั่งซื้ออะไหล่ / ชุดแต่ง / ผลิตภัณฑ์ดูแลรถ (PARTS_PO)',
-      size: 'lg',
+      subtitle: 'ค้นหาคู่ค้าและสินค้าทุกตัวในคลัง (รวมสินค้าใกล้หมด/หมดสต็อก) แบบพิมพ์ค้นหาได้ทันที',
+      size: 'xl',
       bodyHtml: `
         <form id="parts-po-form" class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="form-label">คู่ค้าอะไหล่ / ชุดแต่ง *</label>
-              <select name="supplierId" required class="input-field">
-                ${(partsSuppliers.length ? partsSuppliers : suppliers)
-                  .map((s) => `<option value="${s._id}">${escapeHtml(s.name)}</option>`)
-                  .join('')}
-              </select>
+              ${renderSearchableSelect({
+                id: 'parts-po-supplier-ss',
+                name: 'supplierId',
+                value: '',
+                label: '',
+                placeholder: 'พิมพ์ค้นหาชื่อคู่ค้าอะไหล่ / ชุดแต่ง...',
+              })}
             </div>
             <div>
               <label class="form-label">หมายเหตุ</label>
               <input name="note" class="input-field" placeholder="เช่น เติมสต็อกรายเดือน" />
             </div>
           </div>
-          <div class="border border-slate-200 rounded-lg overflow-hidden">
-            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <span class="text-xs font-semibold text-slate-700">รายการสั่งซื้อ</span>
+          <div class="border border-slate-200 rounded-lg overflow-visible">
+            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 rounded-t-lg flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-700">รายการสั่งซื้อ (ค้นหาด้วย SKU, ชื่อสินค้า หรือรุ่นรถ)</span>
               <button type="button" id="add-part-row" class="btn-secondary btn-sm">+ เพิ่มสินค้า</button>
             </div>
-            <div id="parts-po-rows" class="p-3 space-y-2"></div>
+            <div id="parts-po-rows" class="p-3 space-y-2.5"></div>
+            <div class="px-3 py-2.5 bg-slate-50 border-t border-slate-200 rounded-b-lg flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+              <span id="parts-po-count" class="text-slate-600 font-medium"></span>
+              <span class="font-bold text-[#1D4ED8] text-sm">ยอดสั่งซื้อรวม: <span id="parts-po-total">฿0.00</span></span>
+            </div>
           </div>
         </form>
       `,
@@ -886,49 +1022,90 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
       `,
       onMount(overlay, close) {
         const rowsEl = overlay.querySelector('#parts-po-rows');
+
+        bindSearchableSelect(overlay.querySelector('#parts-po-supplier-ss'), {
+          options: supplierOptions,
+          value: selectedSupplierId,
+          emptyText: 'ไม่พบคู่ค้าที่ค้นหา',
+          onSelect: (val) => {
+            selectedSupplierId = val;
+          },
+        });
+
+        function updateTotals() {
+          const totalQty = lineItems.reduce((s, it) => s + Number(it.qty || 0), 0);
+          const totalAmt = lineItems.reduce(
+            (s, it) => s + Number(it.qty || 0) * Number(it.unitCost || 0),
+            0
+          );
+          const cntEl = overlay.querySelector('#parts-po-count');
+          const totEl = overlay.querySelector('#parts-po-total');
+          if (cntEl) cntEl.textContent = `${lineItems.length} รายการ (${fmtInt(totalQty)} ชิ้น)`;
+          if (totEl) totEl.textContent = `฿${fmtMoney(totalAmt)}`;
+        }
+
         function renderRows() {
           rowsEl.innerHTML = lineItems
             .map(
               (item, idx) => `
             <div class="grid grid-cols-12 gap-2 items-end">
-              <div class="col-span-6">
-                <label class="text-[11px] text-slate-500">สินค้า / อะไหล่</label>
-                <select data-idx="${idx}" data-field="productId" class="input-field">
-                  ${products
-                    .map(
-                      (p) =>
-                        `<option value="${p._id}" ${p._id === item.productId ? 'selected' : ''}>${escapeHtml(p.sku)} - ${escapeHtml(p.name)}</option>`
-                    )
-                    .join('')}
-                </select>
+              <div class="col-span-12 sm:col-span-6">
+                <label class="text-[11px] font-medium text-slate-600">สินค้า / อะไหล่ *</label>
+                ${renderCatalogProductPicker({
+                  id: `parts-po-prod-${idx}`,
+                  name: `productId_${idx}`,
+                  value: item.productId,
+                  displayText: item.displayText,
+                  placeholder: 'พิมพ์ค้นหา SKU, ชื่ออะไหล่/ชุดแต่ง, รุ่นรถ...',
+                  inputClass: 'text-xs bg-white',
+                  dataAttrs: `data-row-idx="${idx}"`,
+                })}
               </div>
-              <div class="col-span-2">
-                <label class="text-[11px] text-slate-500">จำนวน</label>
-                <input type="number" min="1" data-idx="${idx}" data-field="qty" value="${item.qty}" class="input-field tabular-nums" />
+              <div class="col-span-4 sm:col-span-2">
+                <label class="text-[11px] font-medium text-slate-600">จำนวน *</label>
+                <input type="number" min="1" required data-idx="${idx}" data-field="qty" value="${item.qty}" placeholder="จำนวน" class="input-field bg-white text-xs tabular-nums" />
               </div>
-              <div class="col-span-3">
-                <label class="text-[11px] text-slate-500">ต้นทุน/หน่วย (บาท)</label>
-                <input type="number" min="0" step="0.01" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" class="input-field tabular-nums" />
+              <div class="col-span-6 sm:col-span-3">
+                <label class="text-[11px] font-medium text-slate-600">ต้นทุน/หน่วย (บาท)</label>
+                <input type="number" min="0" step="0.01" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" placeholder="ระบุต้นทุน" class="input-field bg-white text-xs tabular-nums" />
               </div>
-              <div class="col-span-1 text-right">
-                <button type="button" data-del="${idx}" class="p-2 text-rose-600 hover:bg-rose-50 rounded">&times;</button>
+              <div class="col-span-2 sm:col-span-1 text-right">
+                <button type="button" data-del="${idx}" class="p-2 text-rose-600 hover:bg-rose-50 rounded" title="ลบรายการ">&times;</button>
               </div>
             </div>
           `
             )
             .join('');
+
+          bindCatalogProductPickers(rowsEl, {
+            onSelect: (prod, wrap) => {
+              const i = Number(wrap.dataset.rowIdx);
+              if (Number.isNaN(i) || !lineItems[i]) return;
+              if (prod) {
+                lineItems[i].productId = prod._id;
+                lineItems[i].displayText = `${prod.sku} - ${prod.name}`;
+                if (prod.avgCost !== undefined && Number(prod.avgCost) > 0) {
+                  lineItems[i].unitCost = Number(prod.avgCost);
+                  const costInp = rowsEl.querySelector(`input[data-idx="${i}"][data-field="unitCost"]`);
+                  if (costInp) costInp.value = String(lineItems[i].unitCost);
+                }
+              } else {
+                lineItems[i].productId = '';
+                lineItems[i].displayText = '';
+                lineItems[i].unitCost = '';
+                const costInp = rowsEl.querySelector(`input[data-idx="${i}"][data-field="unitCost"]`);
+                if (costInp) costInp.value = '';
+              }
+              updateTotals();
+            },
+          });
+
           rowsEl.querySelectorAll('[data-field]').forEach((inp) => {
-            inp.onchange = () => {
+            inp.oninput = () => {
               const i = Number(inp.dataset.idx);
               const f = inp.dataset.field;
-              lineItems[i][f] = f === 'qty' || f === 'unitCost' ? Number(inp.value) : inp.value;
-              if (f === 'productId') {
-                const found = products.find((p) => p._id === inp.value);
-                if (found && found.avgCost) {
-                  lineItems[i].unitCost = found.avgCost;
-                  renderRows();
-                }
-              }
+              lineItems[i][f] = inp.value;
+              updateTotals();
             };
           });
           rowsEl.querySelectorAll('[data-del]').forEach((btn) => {
@@ -938,23 +1115,45 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
               renderRows();
             };
           });
+
+          updateTotals();
+          refreshIcons();
         }
         renderRows();
 
         overlay.querySelector('#add-part-row').onclick = () => {
-          lineItems.push({ productId: products[0]?._id || '', qty: 5, unitCost: products[0]?.avgCost || 100 });
+          lineItems.push({ productId: '', displayText: '', qty: '', unitCost: '' });
           renderRows();
+          const newInput = rowsEl.querySelector(`#parts-po-prod-${lineItems.length - 1} [data-cp-search]`);
+          if (newInput) newInput.focus();
         };
 
         overlay.querySelector('#parts-po-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          const supplierId = String(fd.get('supplierId') || selectedSupplierId || '').trim();
+          if (!supplierId) {
+            toast('กรุณาค้นหาและเลือกคู่ค้าอะไหล่ / ชุดแต่งก่อนบันทึก', 'warning');
+            return;
+          }
+          if (lineItems.some((it) => !it.productId)) {
+            toast('กรุณาค้นหาและเลือกสินค้าให้ครบทุกรายการก่อนส่งใบสั่งซื้อ', 'warning');
+            return;
+          }
+          if (lineItems.some((it) => Number(it.qty || 0) <= 0)) {
+            toast('กรุณาระบุจำนวนสั่งซื้อมากกว่า 0 ทุกรายการ', 'warning');
+            return;
+          }
           try {
             const r = await api.post('/api/purchases', {
               docType: 'PARTS_PO',
-              supplierId: fd.get('supplierId'),
+              supplierId,
               note: fd.get('note') || '',
-              items: lineItems,
+              items: lineItems.map(({ productId, qty, unitCost }) => ({
+                productId,
+                qty: Number(qty),
+                unitCost: Number(unitCost || 0),
+              })),
             });
             toast(r.message);
             close();

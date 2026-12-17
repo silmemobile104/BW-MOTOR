@@ -3,6 +3,7 @@ const SalesDeal = require('../models/SalesDeal');
 const StockMovement = require('../models/StockMovement');
 const Product = require('../models/Product');
 const AccountingDoc = require('../models/AccountingDoc');
+const { ensureCanVoidDoc, applyVoidSideEffects } = require('./accountingController');
 const { refreshDealCostingSnapshot } = require('../services/costingService');
 const { calculateFinance } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
@@ -240,7 +241,9 @@ async function decideVoidDocApproval(req, res, next) {
     }
 
     const beforeStatus = doc.status;
+    let effects = null;
     if (decision === 'APPROVED') {
+      await ensureCanVoidDoc(doc);
       doc.status = 'VOID';
       doc.voidReason = doc.voidRequest.reason + (note ? ` (หมายเหตุอนุมัติ: ${note})` : '');
       doc.voidedBy = req.user._id;
@@ -251,6 +254,10 @@ async function decideVoidDocApproval(req, res, next) {
     }
     await doc.save();
 
+    if (decision === 'APPROVED') {
+      effects = await applyVoidSideEffects(doc, req.user);
+    }
+
     await logAudit({
       user: req.user,
       action: `VOID_REQUEST_${decision}`,
@@ -258,14 +265,20 @@ async function decideVoidDocApproval(req, res, next) {
       entityId: doc._id,
       docNo: doc.docNo,
       before: { status: beforeStatus },
-      after: { status: doc.status, voidReason: doc.voidReason, note },
+      after: { status: doc.status, voidReason: doc.voidReason, note, effects },
     });
+
+    const extraNotes = [];
+    if (effects?.reversedApDocNo) extraNotes.push(`คืนยอดค้างจ่ายกลับที่ ${effects.reversedApDocNo}`);
+    if (effects?.reopenedJobNo) extraNotes.push(`เปิดใบงาน ${effects.reopenedJobNo} กลับเป็น QC ผ่าน`);
 
     res.json({
       success: true,
       message:
         decision === 'APPROVED'
-          ? `อนุมัติยกเลิกเอกสาร (VOID) เลขที่ ${doc.docNo} เรียบร้อยแล้ว`
+          ? `อนุมัติยกเลิกเอกสาร (VOID) เลขที่ ${doc.docNo} เรียบร้อยแล้ว${
+              extraNotes.length ? ` (${extraNotes.join(', ')})` : ''
+            }`
           : `ปฏิเสธคำขอยกเลิกเอกสารเลขที่ ${doc.docNo}`,
       data: doc,
     });

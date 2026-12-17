@@ -193,6 +193,8 @@ router.post('/preps', authorizeMenus('inspection', 'inventory', 'sales'), prepCt
 router.put('/preps/:id', authorizeMenus('inspection', 'inventory'), prepCtrl.updatePrep);
 router.post('/preps/:id/issue-part', authorizeMenus('inspection', 'inventory'), prepCtrl.issuePartToPrep);
 router.put('/preps/:id/labor-cost', authorizeMenus('inspection', 'accounting', 'purchasing'), prepCtrl.updatePrepLaborCost);
+router.post('/preps/:id/labor-items', authorizeMenus('inspection', 'accounting', 'purchasing'), prepCtrl.addPrepLaborItem);
+router.delete('/preps/:id/labor-items/:itemId', authorizeMenus('inspection', 'accounting', 'purchasing'), prepCtrl.deletePrepLaborItem);
 router.put('/preps/:id/qc', authorizeMenus('inspection'), prepCtrl.submitQC);
 
 // --- Document 3: Sales Deals, External Finance & POS (งานขาย + ใบที่ 3 + POS) ---
@@ -266,6 +268,8 @@ router.put(
 // --- Accounting & Finance (เอกสารบัญชี, ภาษี VAT, AR/AP, PV, Daily Recon, P&L) ---
 router.get('/accounting/reconciliation', authorizeMenus('accounting'), accCtrl.getDailyReconciliation);
 router.get('/accounting/unit-profit', authorizeMenus('accounting'), accCtrl.getUnitProfitReport);
+router.get('/accounting/vat-report', authorizeMenus('accounting'), accCtrl.getVatReport);
+router.get('/accounting/deals-verification', authorizeMenus('accounting'), accCtrl.listDealsVerification);
 router.get('/accounting', authorizeMenus('accounting', 'sales'), accCtrl.listDocs);
 router.get('/accounting/:id', authorizeMenus('accounting', 'sales', 'pos', 'service-jobs'), accCtrl.getDoc);
 router.post('/accounting', authorizeMenus('accounting'), accCtrl.createDoc);

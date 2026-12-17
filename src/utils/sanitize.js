@@ -22,6 +22,8 @@ const COST_FIELD_NAMES = new Set([
   'marketComparePrice',
   'costBasis',
   'externalLaborCost',
+  'externalLaborItems',
+  'vehicleCostSummary',
 ]);
 
 function deepStripCosts(obj) {

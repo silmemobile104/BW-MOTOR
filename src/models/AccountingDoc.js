@@ -25,6 +25,11 @@ const settlementLogSchema = new mongoose.Schema(
     referenceNo: { type: String, default: '' },
     note: { type: String, default: '' },
     recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    linkedPvId: { type: mongoose.Schema.Types.ObjectId, ref: 'AccountingDoc' },
+    linkedPvDocNo: { type: String, default: '' },
+    isVoided: { type: Boolean, default: false },
+    voidedAt: { type: Date },
+    voidReason: { type: String, default: '' },
   },
   { _id: true }
 );
@@ -164,5 +169,7 @@ const accountingDocSchema = new mongoose.Schema(
 
 accountingDocSchema.index({ docType: 1, status: 1, issueDate: -1 });
 accountingDocSchema.index({ 'voidRequest.status': 1 });
+accountingDocSchema.index({ refType: 1, refId: 1, docType: 1 });
+accountingDocSchema.index({ dueDate: 1, status: 1 });
 
 module.exports = mongoose.model('AccountingDoc', accountingDocSchema);

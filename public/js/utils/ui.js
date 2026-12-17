@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { escapeHtml, fmtInt, DOC_TYPE_LABELS, openPrintWindow, THAI_PROVINCES } from './format.js';
+import { escapeHtml, fmtInt, fmtMoney, DOC_TYPE_LABELS, openPrintWindow, THAI_PROVINCES } from './format.js';
 
 export function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
@@ -712,4 +712,570 @@ export function openBlankTransferPrintModal({
       }
     },
   });
+}
+
+/**
+ * สร้างช่อง DropBox แบบพิมพ์ค้นหาได้ทันที (รองรับทั้งเลือกจากรายการและโหมดพิมพ์ค่าเอง)
+ */
+export function renderSearchableSelect({
+  id = '',
+  name = '',
+  value = '',
+  label = '',
+  placeholder = 'พิมพ์ค้นหา หรือคลิกเลือกรายการ...',
+  inputClass = '',
+  dataAttrs = '',
+} = {}) {
+  return `
+    <div class="relative" data-search-select ${id ? `id="${escapeHtml(id)}"` : ''} ${dataAttrs}>
+      <input type="hidden" ${name ? `name="${escapeHtml(name)}"` : ''} value="${escapeHtml(value || '')}" data-ss-value />
+      <div class="relative">
+        <input
+          type="text"
+          autocomplete="off"
+          value="${escapeHtml(label || '')}"
+          placeholder="${escapeHtml(placeholder)}"
+          data-ss-input
+          class="input-field pr-12 ${inputClass}"
+        />
+        <button
+          type="button"
+          data-ss-clear
+          title="ล้างค่าที่เลือก"
+          class="${label || value ? '' : 'hidden'} absolute right-6 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >&times;</button>
+        <button
+          type="button"
+          data-ss-toggle
+          title="เปิดรายการตัวเลือก"
+          class="absolute right-1 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >
+          <i data-lucide="chevron-down" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div
+        data-ss-menu
+        class="hidden absolute left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl z-50 py-1 text-xs"
+      ></div>
+    </div>
+  `;
+}
+
+/**
+ * ผูกการทำงานให้ช่อง [data-search-select] รองรับการพิมพ์ค้นหาภาษาไทย-อังกฤษแบบ Real-time
+ */
+export function bindSearchableSelect(
+  wrap,
+  {
+    options = [],
+    value = '',
+    allowCustom = false,
+    emptyText = 'ไม่พบรายการที่ค้นหา',
+    onSelect = null,
+  } = {}
+) {
+  if (!wrap) return null;
+  const hiddenVal = wrap.querySelector('[data-ss-value]');
+  const input = wrap.querySelector('[data-ss-input]');
+  const menu = wrap.querySelector('[data-ss-menu]');
+  const clearBtn = wrap.querySelector('[data-ss-clear]');
+  const toggleBtn = wrap.querySelector('[data-ss-toggle]');
+  if (!hiddenVal || !input || !menu) return null;
+
+  let currentOptions = Array.isArray(options) ? options : [];
+  let selectedValue = value !== undefined && value !== null ? String(value) : String(hiddenVal.value || '');
+  let selectedOption = currentOptions.find((o) => String(o.value) === selectedValue) || null;
+  let isOpen = false;
+  let composing = false;
+  let dirtyTyped = false;
+
+  function syncClearBtn() {
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !input.value.trim() && !hiddenVal.value);
+    }
+  }
+
+  function applySelection(opt, { emit = true } = {}) {
+    selectedOption = opt || null;
+    selectedValue = opt ? String(opt.value) : '';
+    hiddenVal.value = selectedValue;
+    input.value = opt ? String(opt.label || opt.value) : '';
+    dirtyTyped = false;
+    syncClearBtn();
+    closeMenu();
+    if (emit && typeof onSelect === 'function') {
+      onSelect(selectedValue, selectedOption);
+    }
+  }
+
+  function filterOptions(query = '') {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return currentOptions;
+    return currentOptions.filter((o) => {
+      const hay = `${o.label || ''} ${o.sublabel || ''} ${o.badge || ''} ${o.searchText || ''} ${o.value || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderMenu(query = '') {
+    const matches = filterOptions(query);
+    if (!matches.length) {
+      menu.innerHTML = `<div class="px-3 py-3 text-center text-slate-400">${escapeHtml(emptyText)}</div>`;
+      return matches;
+    }
+    menu.innerHTML = matches
+      .map((o) => {
+        const isSel = String(o.value) === selectedValue;
+        return `
+          <button
+            type="button"
+            data-ss-opt="${escapeHtml(String(o.value))}"
+            class="w-full text-left px-3 py-2 hover:bg-blue-50 transition flex items-center justify-between gap-2 border-b border-slate-100 last:border-b-0 ${
+              isSel ? 'bg-blue-50/80 text-[#1D4ED8]' : 'text-slate-700'
+            }"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold truncate ${isSel ? 'text-[#1D4ED8]' : 'text-slate-900'}">${escapeHtml(o.label)}</div>
+              ${o.sublabel ? `<div class="text-[11px] text-slate-500 truncate">${escapeHtml(o.sublabel)}</div>` : ''}
+            </div>
+            <div class="shrink-0 flex items-center gap-1.5">
+              ${o.badge ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium whitespace-nowrap">${escapeHtml(o.badge)}</span>` : ''}
+              ${isSel ? '<span class="text-xs font-bold text-[#1D4ED8]">✓</span>' : ''}
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    menu.querySelectorAll('[data-ss-opt]').forEach((btn) => {
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        const opt = currentOptions.find((x) => String(x.value) === btn.dataset.ssOpt);
+        if (opt) applySelection(opt, { emit: true });
+      });
+    });
+    return matches;
+  }
+
+  function openMenu(showAll = false) {
+    isOpen = true;
+    renderMenu(showAll ? '' : input.value);
+    menu.classList.remove('hidden');
+  }
+
+  function closeMenu() {
+    isOpen = false;
+    menu.classList.add('hidden');
+  }
+
+  input.addEventListener('focus', () => {
+    dirtyTyped = false;
+    openMenu(true);
+    if (input.value) {
+      setTimeout(() => {
+        try {
+          input.select();
+        } catch {
+          // ignore
+        }
+      }, 0);
+    }
+  });
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+  });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    dirtyTyped = true;
+    if (allowCustom) {
+      selectedValue = input.value.trim();
+      hiddenVal.value = selectedValue;
+      selectedOption = currentOptions.find((o) => String(o.value) === selectedValue) || null;
+      if (typeof onSelect === 'function') onSelect(selectedValue, selectedOption);
+    }
+    syncClearBtn();
+    openMenu(false);
+  });
+  input.addEventListener('input', () => {
+    dirtyTyped = true;
+    if (allowCustom) {
+      selectedValue = input.value;
+      hiddenVal.value = selectedValue;
+      selectedOption = currentOptions.find((o) => String(o.value) === selectedValue.trim()) || null;
+      if (typeof onSelect === 'function') onSelect(selectedValue, selectedOption);
+    }
+    syncClearBtn();
+    if (!composing) openMenu(false);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeMenu();
+    } else if (e.key === 'Enter' && isOpen) {
+      const matches = filterOptions(dirtyTyped ? input.value : '');
+      if (matches.length >= 1) {
+        e.preventDefault();
+        applySelection(matches[0], { emit: true });
+      }
+    }
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      closeMenu();
+      if (!allowCustom && dirtyTyped) {
+        if (!input.value.trim()) {
+          applySelection(null, { emit: true });
+        } else if (selectedOption) {
+          input.value = String(selectedOption.label || selectedOption.value);
+          dirtyTyped = false;
+          syncClearBtn();
+        } else {
+          input.value = '';
+          hiddenVal.value = '';
+          selectedValue = '';
+          dirtyTyped = false;
+          syncClearBtn();
+        }
+      }
+    }, 150);
+  });
+
+  toggleBtn?.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    if (isOpen) {
+      closeMenu();
+    } else {
+      input.focus();
+      openMenu(true);
+    }
+  });
+
+  clearBtn?.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    applySelection(null, { emit: true });
+    input.focus();
+    openMenu(true);
+  });
+
+  if (selectedOption) {
+    hiddenVal.value = String(selectedOption.value);
+    input.value = String(selectedOption.label || selectedOption.value);
+  } else if (allowCustom && selectedValue) {
+    hiddenVal.value = selectedValue;
+    input.value = selectedValue;
+  }
+  syncClearBtn();
+
+  return {
+    getValue: () => hiddenVal.value,
+    getSelected: () => selectedOption,
+    setValue: (nextVal, { emit = false } = {}) => {
+      const strVal = nextVal !== undefined && nextVal !== null ? String(nextVal) : '';
+      const found = currentOptions.find((o) => String(o.value) === strVal) || null;
+      if (found) {
+        applySelection(found, { emit });
+      } else if (allowCustom) {
+        selectedOption = null;
+        selectedValue = strVal;
+        hiddenVal.value = strVal;
+        input.value = strVal;
+        dirtyTyped = false;
+        syncClearBtn();
+        if (emit && typeof onSelect === 'function') onSelect(strVal, null);
+      } else {
+        applySelection(null, { emit });
+      }
+    },
+    setOptions: (nextOptions, nextValue = '') => {
+      currentOptions = Array.isArray(nextOptions) ? nextOptions : [];
+      const strVal = nextValue !== undefined && nextValue !== null ? String(nextValue) : '';
+      const found = currentOptions.find((o) => String(o.value) === strVal) || null;
+      if (found) {
+        applySelection(found, { emit: false });
+      } else if (allowCustom) {
+        selectedOption = null;
+        selectedValue = strVal;
+        hiddenVal.value = strVal;
+        input.value = strVal;
+        syncClearBtn();
+      } else {
+        applySelection(null, { emit: false });
+      }
+    },
+    clear: () => applySelection(null, { emit: true }),
+  };
+}
+
+/**
+ * สร้างช่องค้นหาและเลือกสินค้า/อะไหล่ "ทั้งหมดในคลัง (รวมที่หมดสต็อก)" สำหรับใบสั่งซื้อ PO
+ * รองรับการค้นหาแบบ Real-time ผ่าน API (/api/products?search=...)
+ */
+export function renderCatalogProductPicker({
+  name = 'productId',
+  id = '',
+  value = '',
+  displayText = '',
+  category = '',
+  placeholder = 'พิมพ์ค้นหา SKU, ชื่อสินค้า/อะไหล่, รุ่นรถ...',
+  inputClass = '',
+  dataAttrs = '',
+} = {}) {
+  return `
+    <div
+      class="relative"
+      data-catalog-product-picker
+      ${id ? `id="${escapeHtml(id)}"` : ''}
+      data-picker-category="${escapeHtml(category)}"
+      ${dataAttrs}
+    >
+      <input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value || '')}" data-cp-id />
+      <div class="relative">
+        <input
+          type="text"
+          autocomplete="off"
+          value="${escapeHtml(displayText || '')}"
+          placeholder="${escapeHtml(placeholder)}"
+          data-cp-search
+          class="input-field pr-12 ${inputClass}"
+        />
+        <button
+          type="button"
+          data-cp-clear
+          title="ล้างสินค้าที่เลือก"
+          class="${displayText || value ? '' : 'hidden'} absolute right-6 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >&times;</button>
+        <button
+          type="button"
+          data-cp-toggle
+          title="เปิดรายการสินค้าทั้งหมด"
+          class="absolute right-1 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+        >
+          <i data-lucide="search" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+      <div
+        data-cp-menu
+        class="hidden absolute left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl z-50 py-1 text-xs"
+      ></div>
+    </div>
+  `;
+}
+
+/**
+ * ผูกการทำงานให้ทุกช่อง [data-catalog-product-picker] ภายใน container/modal
+ */
+export function bindCatalogProductPickers(rootEl, { onSelect = null } = {}) {
+  const controllers = new Map();
+  if (!rootEl) return controllers;
+
+  rootEl.querySelectorAll('[data-catalog-product-picker]').forEach((wrap) => {
+    const hiddenId = wrap.querySelector('[data-cp-id]');
+    const searchInput = wrap.querySelector('[data-cp-search]');
+    const menu = wrap.querySelector('[data-cp-menu]');
+    const clearBtn = wrap.querySelector('[data-cp-clear]');
+    const toggleBtn = wrap.querySelector('[data-cp-toggle]');
+    if (!hiddenId || !searchInput || !menu) return;
+
+    const category = wrap.dataset.pickerCategory || '';
+    let isOpen = false;
+    let timer = null;
+    let composing = false;
+    let reqSeq = 0;
+    let latestItems = [];
+    let selectedProduct = null;
+    let lastValidLabel = searchInput.value || '';
+    let dirtyTyped = false;
+
+    function syncClearBtn() {
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !searchInput.value.trim() && !hiddenId.value);
+      }
+    }
+
+    function selectProduct(prod) {
+      selectedProduct = prod;
+      hiddenId.value = prod._id;
+      lastValidLabel = `${prod.sku} - ${prod.name}`;
+      searchInput.value = lastValidLabel;
+      dirtyTyped = false;
+      syncClearBtn();
+      closeMenu();
+      if (typeof onSelect === 'function') {
+        onSelect(prod, wrap);
+      }
+    }
+
+    function clearSelection({ focus = false } = {}) {
+      selectedProduct = null;
+      hiddenId.value = '';
+      lastValidLabel = '';
+      searchInput.value = '';
+      dirtyTyped = false;
+      syncClearBtn();
+      if (typeof onSelect === 'function') {
+        onSelect(null, wrap);
+      }
+      if (focus) {
+        searchInput.focus();
+        openAndFetch('');
+      }
+    }
+
+    function closeMenu() {
+      isOpen = false;
+      menu.classList.add('hidden');
+    }
+
+    async function fetchAndRender(query = '') {
+      const seq = ++reqSeq;
+      menu.innerHTML = `<div class="px-3 py-3 text-slate-400 text-center">กำลังค้นหารายการสินค้า...</div>`;
+      try {
+        const params = { limit: 50 };
+        if (category) params.category = category;
+        if (query && query.trim()) params.search = query.trim();
+
+        const res = await api.get('/api/products', params);
+        if (seq !== reqSeq || !isOpen) return;
+
+        const items = res.data || [];
+        latestItems = items;
+        const total = Number(res.total || items.length);
+
+        if (!items.length) {
+          menu.innerHTML = `<div class="px-3 py-4 text-center text-slate-400">ไม่พบสินค้าที่ตรงกับคำค้นหา</div>`;
+          return;
+        }
+
+        menu.innerHTML = `
+          ${items
+            .map((p) => {
+              const isSelected = String(hiddenId.value) === String(p._id);
+              const isLow = Number(p.sellableQty || 0) <= Number(p.reorderPoint || 0);
+              return `
+            <button
+              type="button"
+              data-cp-opt="${p._id}"
+              class="w-full text-left px-3 py-2 hover:bg-blue-50 transition flex items-start justify-between gap-2 border-b border-slate-100 last:border-b-0 ${
+                isSelected ? 'bg-blue-50/80' : ''
+              }"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold text-slate-900 truncate">${escapeHtml(p.name)}</div>
+                <div class="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span class="tabular-nums font-medium text-slate-600">${escapeHtml(p.sku)}</span>
+                  <span class="px-1.5 rounded bg-slate-100 text-slate-600">${escapeHtml(DOC_TYPE_LABELS[p.category] || p.category)}</span>
+                  ${
+                    (p.compatibleModels || []).length
+                      ? `<span class="truncate text-slate-400">รุ่น: ${escapeHtml(p.compatibleModels.slice(0, 2).join(', '))}</span>`
+                      : ''
+                  }
+                </div>
+              </div>
+              <div class="text-right shrink-0 tabular-nums">
+                <div class="font-bold ${isLow ? 'text-rose-600' : 'text-emerald-700'}">คงเหลือ ${fmtInt(p.sellableQty)} ${escapeHtml(p.unit || 'ชิ้น')}</div>
+                ${p.avgCost !== undefined ? `<div class="text-[11px] text-slate-500">ทุนเดิม ฿${fmtMoney(p.avgCost)}</div>` : ''}
+              </div>
+            </button>
+          `;
+            })
+            .join('')}
+          ${
+            total > items.length
+              ? `<div class="px-3 py-1.5 bg-slate-50 text-[11px] text-slate-500 text-center border-t border-slate-100">แสดง ${items.length} จากทั้งหมด ${fmtInt(total)} รายการ — พิมพ์คำค้นหาเพิ่มเพื่อกรอง</div>`
+              : ''
+          }
+        `;
+
+        menu.querySelectorAll('[data-cp-opt]').forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            const found = latestItems.find((x) => x._id === btn.dataset.cpOpt);
+            if (found) selectProduct(found);
+          });
+        });
+      } catch (err) {
+        if (seq !== reqSeq) return;
+        menu.innerHTML = `<div class="px-3 py-3 text-rose-600 text-center">${escapeHtml(err.message || 'โหลดรายการสินค้าไม่สำเร็จ')}</div>`;
+      }
+    }
+
+    function openAndFetch(query = '') {
+      isOpen = true;
+      menu.classList.remove('hidden');
+      clearTimeout(timer);
+      timer = setTimeout(() => fetchAndRender(query), query ? 180 : 0);
+    }
+
+    searchInput.addEventListener('focus', () => {
+      dirtyTyped = false;
+      openAndFetch(hiddenId.value ? '' : searchInput.value);
+      if (searchInput.value) {
+        setTimeout(() => {
+          try {
+            searchInput.select();
+          } catch {
+            // ignore
+          }
+        }, 0);
+      }
+    });
+    searchInput.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    searchInput.addEventListener('compositionend', () => {
+      composing = false;
+      dirtyTyped = true;
+      syncClearBtn();
+      openAndFetch(searchInput.value);
+    });
+    searchInput.addEventListener('input', () => {
+      dirtyTyped = true;
+      syncClearBtn();
+      if (!composing) openAndFetch(searchInput.value);
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu();
+      } else if (e.key === 'Enter' && isOpen && latestItems.length > 0) {
+        e.preventDefault();
+        selectProduct(latestItems[0]);
+      }
+    });
+    searchInput.addEventListener('blur', () => {
+      setTimeout(() => {
+        closeMenu();
+        if (dirtyTyped) {
+          if (!searchInput.value.trim()) {
+            clearSelection({ focus: false });
+          } else {
+            searchInput.value = lastValidLabel;
+            dirtyTyped = false;
+            syncClearBtn();
+          }
+        }
+      }, 160);
+    });
+
+    toggleBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (isOpen) {
+        closeMenu();
+      } else {
+        searchInput.focus();
+        openAndFetch(hiddenId.value ? '' : searchInput.value);
+      }
+    });
+    clearBtn?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      clearSelection({ focus: true });
+    });
+
+    controllers.set(wrap.id || wrap, {
+      getSelected: () => selectedProduct,
+      getValue: () => hiddenId.value,
+      clear: clearSelection,
+    });
+    syncClearBtn();
+  });
+
+  return controllers;
 }

@@ -11,6 +11,7 @@ import {
 import {
   toast,
   openModal,
+  confirmDialog,
   renderPhotoGallery,
   renderInStockProductPicker,
   bindInStockProductPickers,
@@ -87,7 +88,7 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                   <th>เลขที่ใบที่ 2</th>
                   <th>ประเภทงาน</th>
                   <th>รถ (VIN / รุ่น / สี)</th>
-                  <th class="text-right">อะไหล่เบิก</th>
+                  <th class="text-right">${canSeeCosts ? 'อะไหล่ / ค่าแรง' : 'อะไหล่เบิก'}</th>
                   <th>สถานะ QC</th>
                   <th>ผู้ตรวจ QC</th>
                   <th class="text-right">จัดการ</th>
@@ -106,7 +107,14 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                       <div class="font-semibold">${escapeHtml(p.vehicleId?.brand)} ${escapeHtml(p.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(p.vehicleId?.color)})</div>
                       <div class="text-xs text-slate-500 tabular-nums">VIN: ${escapeHtml(p.vehicleId?.vin || '-')} • สถานะรถ: ${statusBadge(p.vehicleId?.status)}</div>
                     </td>
-                    <td class="text-right tabular-nums">${(p.issuedParts || []).length} รายการ</td>
+                    <td class="text-right tabular-nums">
+                      <div>${(p.issuedParts || []).length} รายการ</div>
+                      ${
+                        canSeeCosts && Number(p.externalLaborCost || 0) > 0
+                          ? `<div class="text-[11px] font-semibold text-[#1D4ED8]">ค่าแรง ฿${fmtMoney(p.externalLaborCost)}</div>`
+                          : ''
+                      }
+                    </td>
                     <td>${statusBadge(p.qcStatus)}</td>
                     <td class="text-xs text-slate-600">${escapeHtml(p.inspectedBy?.fullName || '-')}</td>
                     <td class="text-right whitespace-nowrap space-x-1">
@@ -215,6 +223,10 @@ export async function renderInspection(container, { user, canSeeCosts }) {
     let checklist = (prep.checklistItems || []).map((c) => ({ ...c }));
     let beforePhotos = [...(prep.beforePhotos || [])];
     let afterPhotos = [...(prep.afterPhotos || [])];
+    let laborItems = [...(prep.externalLaborItems || [])];
+    let laborTotal = Number(prep.externalLaborCost || 0);
+    let laborNote = String(prep.externalLaborNote || '');
+    let vehicleCostSummary = prep.vehicleId?.costSummary || null;
 
     const { overlay, close } = openModal({
       title: `ใบตรวจรับและเตรียมรถ (ใบที่ 2) — ${prep.docNo}`,
@@ -304,18 +316,8 @@ export async function renderInspection(container, { user, canSeeCosts }) {
           ${
             canSetLabor
               ? `
-          <!-- External Labor Cost (Hidden from INSPECTION/INVENTORY/SALES) -->
-          <form id="prep-labor-form" class="p-3.5 bg-blue-50/50 border border-blue-200 rounded-lg flex flex-wrap items-end gap-3">
-            <div class="w-44">
-              <label class="form-label">ค่าแรง/ค่าซ่อมภายนอก (บาท)</label>
-              <input type="number" name="externalLaborCost" min="0" value="${prep.externalLaborCost || 0}" class="input-field tabular-nums" />
-            </div>
-            <div class="flex-1 min-w-[200px]">
-              <label class="form-label">รายละเอียดค่าซ่อม/ขัดสีภายนอก</label>
-              <input name="externalLaborNote" value="${escapeHtml(prep.externalLaborNote || '')}" class="input-field" placeholder="เช่น ค่าทำสีบังโคลน ค่าขัดสีเคลือบเงา" />
-            </div>
-            <button type="submit" class="btn-primary">บันทึกค่าแรงเข้าต้นทุนรถ</button>
-          </form>
+          <!-- External Labor Cost Items (Hidden from INSPECTION/INVENTORY/SALES/MECHANIC) -->
+          <div id="prep-labor-section" class="border border-blue-200 rounded-lg overflow-hidden bg-white"></div>
           `
               : ''
           }
@@ -458,19 +460,173 @@ export async function renderInspection(container, { user, canSeeCosts }) {
       }
     });
 
-    overlay.querySelector('#prep-labor-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        const r = await api.put(`/api/preps/${prep._id}/labor-cost`, {
-          externalLaborCost: Number(fd.get('externalLaborCost')),
-          externalLaborNote: fd.get('externalLaborNote'),
-        });
-        toast(r.message);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    });
+    function renderLaborSection() {
+      const box = overlay.querySelector('#prep-labor-section');
+      if (!box) return;
+
+      const displayItems =
+        laborItems.length > 0
+          ? laborItems
+          : laborTotal > 0
+          ? [
+              {
+                _id: 'legacy',
+                description: laborNote.trim() || 'ค่าแรง/ค่าซ่อมภายนอก (รายการเดิม)',
+                amount: laborTotal,
+                recordedAt: prep.updatedAt || prep.createdAt,
+                isLegacy: true,
+              },
+            ]
+          : [];
+      const cs = vehicleCostSummary;
+
+      box.innerHTML = `
+        <div class="px-4 py-2.5 bg-blue-50/70 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2">
+          <h4 class="font-display font-semibold text-slate-800">ค่าแรง / ค่าซ่อมภายนอก (เข้าต้นทุนรถอัตโนมัติ)</h4>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white text-[#1D4ED8] border border-blue-200 tabular-nums">
+            รวม ฿${fmtMoney(laborTotal)} (${fmtInt(displayItems.length)} รายการ)
+          </span>
+        </div>
+        <div class="p-3 space-y-3">
+          <div class="overflow-x-auto">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="w-10 text-center">#</th>
+                  <th>รายละเอียดค่าแรง / ค่าซ่อมภายนอก</th>
+                  <th>ผู้บันทึก / วันที่</th>
+                  <th class="text-right w-32">จำนวนเงิน (บาท)</th>
+                  <th class="w-14 text-center">ลบ</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  displayItems.length
+                    ? displayItems
+                        .map(
+                          (item, idx) => `
+                  <tr>
+                    <td class="text-center text-xs text-slate-400 tabular-nums">${idx + 1}</td>
+                    <td class="font-medium text-slate-800">
+                      ${escapeHtml(item.description)}
+                      ${item.isLegacy ? '<span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-500">รายการเดิม</span>' : ''}
+                    </td>
+                    <td class="text-xs text-slate-500 whitespace-nowrap">
+                      ${escapeHtml(item.recordedBy?.fullName || '-')}${item.recordedAt ? ' • ' + fmtDate(item.recordedAt, true) : ''}
+                    </td>
+                    <td class="text-right tabular-nums font-semibold text-slate-900">฿${fmtMoney(item.amount)}</td>
+                    <td class="text-center">
+                      <button type="button" data-del-labor="${escapeHtml(item._id)}" data-del-label="${escapeHtml(item.description)}" data-del-amt="${item.amount}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบรายการนี้">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                      </button>
+                    </td>
+                  </tr>
+                `
+                        )
+                        .join('')
+                    : `<tr><td colspan="5" class="text-center py-4 text-slate-400">ยังไม่มีรายการค่าแรง/ค่าซ่อมภายนอก</td></tr>`
+                }
+              </tbody>
+              ${
+                displayItems.length
+                  ? `
+                <tfoot>
+                  <tr class="bg-slate-50 font-bold border-t border-slate-200">
+                    <td colspan="3" class="text-right text-xs text-slate-600 px-3 py-2">รวมค่าแรง/ค่าซ่อมภายนอกใบนี้</td>
+                    <td class="text-right tabular-nums text-[#1D4ED8] px-3 py-2">฿${fmtMoney(laborTotal)}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              `
+                  : ''
+              }
+            </table>
+          </div>
+
+          <form id="prep-labor-form" class="flex flex-wrap items-end gap-2.5 pt-2 border-t border-slate-200">
+            <div class="flex-1 min-w-[220px]">
+              <label class="text-xs font-semibold text-slate-600 block mb-1">รายละเอียดค่าซ่อม/ขัดสีภายนอก *</label>
+              <input name="description" id="prep-labor-desc" required class="input-field" placeholder="เช่น ค่าทำสีบังโคลน ค่าขัดสีเคลือบเงา" />
+            </div>
+            <div class="w-40">
+              <label class="text-xs font-semibold text-slate-600 block mb-1">จำนวนเงิน (บาท) *</label>
+              <input type="number" name="amount" id="prep-labor-amt" min="0.01" step="0.01" required class="input-field tabular-nums" placeholder="0.00" />
+            </div>
+            <button type="submit" id="prep-labor-submit" class="btn-primary">
+              <i data-lucide="plus" class="w-4 h-4"></i> เพิ่มค่าแรงเข้าต้นทุนรถ
+            </button>
+          </form>
+
+          ${
+            cs
+              ? `
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs tabular-nums">
+              <div><div class="text-slate-500">ทุนซื้อรถ</div><div class="font-semibold text-slate-800">฿${fmtMoney(cs.purchaseCost || 0)}</div></div>
+              <div><div class="text-slate-500">อะไหล่เตรียมรถ</div><div class="font-semibold text-slate-800">฿${fmtMoney(cs.reconPartsCost || 0)}</div></div>
+              <div><div class="text-slate-500">ค่าแรง/ซ่อมรวม</div><div class="font-semibold text-[#1D4ED8]">฿${fmtMoney(cs.reconLaborCost || 0)}</div></div>
+              <div><div class="text-slate-500">ชุดแต่ง</div><div class="font-semibold text-slate-800">฿${fmtMoney(cs.accessoryCost || 0)}</div></div>
+              <div class="col-span-2 sm:col-span-1 sm:text-right"><div class="text-emerald-700 font-semibold">ต้นทุนรวมรถ</div><div class="font-bold text-sm text-emerald-700">฿${fmtMoney(cs.totalCost || 0)}</div></div>
+            </div>
+          `
+              : ''
+          }
+        </div>
+      `;
+
+      box.querySelector('#prep-labor-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = box.querySelector('#prep-labor-submit');
+        const fd = new FormData(e.target);
+        const description = String(fd.get('description') || '').trim();
+        const amount = Number(fd.get('amount') || 0);
+        if (!description || amount <= 0) {
+          toast('กรุณากรอกรายละเอียดและจำนวนเงินมากกว่า 0 บาท', 'warning');
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const r = await api.post(`/api/preps/${prep._id}/labor-items`, { description, amount });
+          laborItems = [...(r.data.externalLaborItems || [])];
+          laborTotal = Number(r.data.externalLaborCost || 0);
+          laborNote = String(r.data.externalLaborNote || '');
+          if (r.data.vehicleCostSummary) vehicleCostSummary = r.data.vehicleCostSummary;
+          toast(r.message);
+          renderLaborSection();
+          box.querySelector('#prep-labor-desc')?.focus();
+          load();
+        } catch (err) {
+          toast(err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+
+      box.querySelectorAll('[data-del-labor]').forEach((btn) => {
+        btn.onclick = async () => {
+          const ok = await confirmDialog({
+            title: 'ลบรายการค่าแรง/ค่าซ่อมภายนอก',
+            message: `ต้องการลบ "${btn.dataset.delLabel}" (฿${fmtMoney(btn.dataset.delAmt)}) ออกจากต้นทุนรถใช่หรือไม่?`,
+            confirmText: 'ลบรายการ',
+            tone: 'rose',
+          });
+          if (!ok) return;
+          try {
+            const r = await api.delete(`/api/preps/${prep._id}/labor-items/${btn.dataset.delLabor}`);
+            laborItems = [...(r.data.externalLaborItems || [])];
+            laborTotal = Number(r.data.externalLaborCost || 0);
+            laborNote = String(r.data.externalLaborNote || '');
+            if (r.data.vehicleCostSummary) vehicleCostSummary = r.data.vehicleCostSummary;
+            toast(r.message);
+            renderLaborSection();
+            load();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        };
+      });
+
+      refreshIcons();
+    }
+    renderLaborSection();
 
     overlay.querySelector('#btn-save-prep')?.addEventListener('click', async () => {
       try {

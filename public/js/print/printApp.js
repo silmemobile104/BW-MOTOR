@@ -298,6 +298,37 @@ function renderPrep(d) {
     ${
       showCost
         ? `
+      ${
+        (d.externalLaborItems || []).length
+          ? `
+        <div class="section-title">3. รายการค่าแรง / ค่าซ่อมภายนอก</div>
+        <table class="print-table compact">
+          <thead>
+            <tr>
+              <th style="width:45px;" class="text-center">ลำดับ</th>
+              <th>รายละเอียดค่าแรง / ค่าซ่อมภายนอก</th>
+              <th style="width:120px;">ผู้บันทึก</th>
+              <th style="width:110px;" class="text-right">จำนวนเงิน (บาท)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${d.externalLaborItems
+              .map(
+                (item, i) => `
+              <tr>
+                <td class="text-center">${i + 1}</td>
+                <td>${escapeHtml(item.description)}</td>
+                <td>${escapeHtml(item.recordedBy?.fullName || '-')}</td>
+                <td class="text-right tabular-nums">${fmtMoney(item.amount)}</td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      `
+          : ''
+      }
       <div class="totals-wrap">
         <div class="baht-text-box">
           <strong>ค่าแรง/ซ่อมภายนอก:</strong> ${escapeHtml(d.externalLaborNote || '-')}
@@ -655,6 +686,353 @@ function renderPaymentVoucher(d) {
       { role: 'ผู้จัดทำ', name: d.issuedBy?.fullName },
       { role: 'ผู้รับเงิน', name: d.partyName },
       { role: 'ผู้อนุมัติจ่าย', name: '' },
+    ])}
+  `;
+}
+
+// 6.1 ใบลดหนี้ (Credit Note / Tax Credit Note)
+function renderCreditNote(d) {
+  return `
+    ${d.status === 'VOID' ? '<div class="void-stamp">VOID / ยกเลิก</div>' : ''}
+    ${headerBlock({
+      title: d.vatMode === 'NO_VAT' ? 'ใบลดหนี้ (CREDIT NOTE)' : 'ใบลดหนี้ / ใบกำกับภาษี',
+      subtitle: 'CREDIT NOTE / TAX INVOICE',
+      docNo: d.docNo,
+      date: d.issueDate,
+      showCopy: true,
+    })}
+
+    <div class="info-grid">
+      <div class="info-row"><span class="info-label">นามลูกค้า:</span><span class="font-bold">${escapeHtml(d.partyName)}</span></div>
+      <div class="info-row"><span class="info-label">เลขผู้เสียภาษี:</span><span class="tabular-nums">${escapeHtml(d.partyTaxId || '-')}</span></div>
+      <div class="info-row"><span class="info-label">ที่อยู่:</span><span>${escapeHtml(d.partyAddress || '-')}</span></div>
+      <div class="info-row"><span class="info-label">เบอร์โทร:</span><span>${escapeHtml(d.partyPhone || '-')}</span></div>
+      <div class="info-row"><span class="info-label">อ้างอิงใบกำกับเดิม:</span><span class="tabular-nums font-bold">${escapeHtml(d.refDocNo || '-')}</span></div>
+      <div class="info-row"><span class="info-label">โหมดภาษีมูลค่าเพิ่ม:</span><span>${escapeHtml(DOC_TYPE_LABELS[d.vatMode] || d.vatMode)}</span></div>
+    </div>
+
+    <table class="print-table">
+      <thead>
+        <tr>
+          <th style="width:45px;" class="text-center">ลำดับ</th>
+          <th>รายการที่ลดหนี้ / เหตุผล</th>
+          <th style="width:70px;" class="text-right">จำนวน</th>
+          <th style="width:110px;" class="text-right">ราคา/หน่วย</th>
+          <th style="width:120px;" class="text-right">จำนวนเงิน (บาท)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${(d.items || [])
+          .map(
+            (item, i) => `
+          <tr>
+            <td class="text-center">${i + 1}</td>
+            <td>${escapeHtml(item.description)}</td>
+            <td class="text-right tabular-nums">${fmtInt(item.qty)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(item.unitPrice)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(item.amount)}</td>
+          </tr>
+        `
+          )
+          .join('')}
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <div class="baht-text-box">
+        <div><strong>จำนวนเงินลดหนี้สุทธิ (ตัวอักษร):</strong></div>
+        <div class="font-bold" style="font-size:14px; margin-top:3px;">(${bahtText(d.grandTotal)})</div>
+        ${d.note ? `<div style="margin-top:6px; font-size:11.5px; color:#475569;">สาเหตุ/หมายเหตุ: ${escapeHtml(d.note)}</div>` : ''}
+        ${d.status === 'VOID' ? `<div style="margin-top:4px; color:#be123c; font-weight:700;">เหตุผล VOID: ${escapeHtml(d.voidReason)}</div>` : ''}
+      </div>
+      <table class="totals-table tabular-nums">
+        <tr><td>มูลค่าลดหนี้ก่อนภาษี</td><td class="text-right">${fmtMoney(d.subtotal)}</td></tr>
+        <tr><td>ภาษีมูลค่าเพิ่ม (VAT 7%)</td><td class="text-right">${fmtMoney(d.vatAmount)}</td></tr>
+        <tr class="grand-row"><td>ยอดลดหนี้รวมทั้งสิ้น</td><td class="text-right">${fmtMoney(d.grandTotal)}</td></tr>
+      </table>
+    </div>
+
+    ${signatureBlock([
+      { role: 'ผู้รับใบลดหนี้ / ลูกค้า', name: '' },
+      { role: 'ผู้ออกเอกสาร', name: d.issuedBy?.fullName },
+      { role: 'ผู้มีอำนาจลงนาม', name: '' },
+    ])}
+  `;
+}
+
+// 6.2 ใบแจ้งหนี้/ใบตั้งลูกหนี้-เจ้าหนี้ (AR_FINANCE / AP_SUPPLIER / AR_CLAIM)
+function renderAccountingStatement(d) {
+  const titleMap = {
+    AR_FINANCE: ['ใบตั้งลูกหนี้ไฟแนนซ์ / ใบแจ้งเบิก', 'ACCOUNTS RECEIVABLE — FINANCE'],
+    AR_CLAIM: ['ใบตั้งลูกหนี้งานเคลม', 'ACCOUNTS RECEIVABLE — CLAIM'],
+    AP_SUPPLIER: ['ใบตั้งเจ้าหนี้คู่ค้า / ใบรับวางบิล', 'ACCOUNTS PAYABLE — SUPPLIER'],
+  };
+  const [title, subtitle] = titleMap[d.docType] || [DOC_TYPE_LABELS[d.docType] || 'เอกสารทางบัญชี', 'ACCOUNTING DOCUMENT'];
+  const activePayments = (d.payments || []).filter((p) => !p.isVoided);
+  const remaining = Math.max(0, Number(d.grandTotal || 0) - Number(d.paidAmount || 0));
+  const isPayable = d.docType === 'AP_SUPPLIER';
+
+  return `
+    ${d.status === 'VOID' ? '<div class="void-stamp">VOID / ยกเลิก</div>' : ''}
+    ${headerBlock({
+      title,
+      subtitle,
+      docNo: d.docNo,
+      date: d.issueDate,
+    })}
+
+    <div class="info-grid">
+      <div class="info-row"><span class="info-label">${isPayable ? 'เจ้าหนี้ / คู่ค้า:' : 'ลูกหนี้ / ผู้จ่าย:'}</span><span class="font-bold">${escapeHtml(d.partyName)}</span></div>
+      <div class="info-row"><span class="info-label">เลขผู้เสียภาษี / บัตร:</span><span class="tabular-nums">${escapeHtml(d.partyTaxId || '-')}</span></div>
+      <div class="info-row"><span class="info-label">ที่อยู่:</span><span>${escapeHtml(d.partyAddress || '-')}</span></div>
+      <div class="info-row"><span class="info-label">เบอร์โทร / ติดต่อ:</span><span>${escapeHtml(d.partyPhone || '-')}</span></div>
+      <div class="info-row"><span class="info-label">เอกสารอ้างอิง:</span><span class="tabular-nums">${escapeHtml(d.refDocNo || '-')}</span></div>
+      <div class="info-row"><span class="info-label">ครบกำหนด / สถานะ:</span><span>${d.dueDate ? fmtDate(d.dueDate) : '-'} • <strong>${escapeHtml(statusLabel(d.status))}</strong></span></div>
+    </div>
+
+    <table class="print-table">
+      <thead>
+        <tr>
+          <th style="width:45px;" class="text-center">ลำดับ</th>
+          <th>รายละเอียดรายการ</th>
+          <th style="width:70px;" class="text-right">จำนวน</th>
+          <th style="width:110px;" class="text-right">ราคา/หน่วย</th>
+          <th style="width:120px;" class="text-right">จำนวนเงิน (บาท)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${(d.items || [])
+          .map(
+            (item, i) => `
+          <tr>
+            <td class="text-center">${i + 1}</td>
+            <td>${escapeHtml(item.description)}</td>
+            <td class="text-right tabular-nums">${fmtInt(item.qty)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(item.unitPrice)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(item.amount)}</td>
+          </tr>
+        `
+          )
+          .join('')}
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <div class="baht-text-box">
+        <div><strong>จำนวนเงินรวมทั้งสิ้น (ตัวอักษร):</strong> (${bahtText(d.grandTotal)})</div>
+        ${d.note ? `<div style="margin-top:6px; font-size:11.5px; color:#475569;">หมายเหตุ: ${escapeHtml(d.note)}</div>` : ''}
+        ${d.status === 'VOID' ? `<div style="margin-top:4px; color:#be123c; font-weight:700;">เหตุผล VOID: ${escapeHtml(d.voidReason)}</div>` : ''}
+      </div>
+      <table class="totals-table tabular-nums">
+        <tr><td>มูลค่าก่อนภาษี (${escapeHtml(DOC_TYPE_LABELS[d.vatMode] || d.vatMode)})</td><td class="text-right">${fmtMoney(d.subtotal)}</td></tr>
+        <tr><td>ภาษีมูลค่าเพิ่ม</td><td class="text-right">${fmtMoney(d.vatAmount)}</td></tr>
+        <tr class="grand-row"><td>ยอดรวมสุทธิ</td><td class="text-right">${fmtMoney(d.grandTotal)}</td></tr>
+        <tr><td>${isPayable ? 'จ่ายชำระแล้ว' : 'รับชำระแล้ว'}</td><td class="text-right">${fmtMoney(d.paidAmount)}</td></tr>
+        <tr><td><strong>${isPayable ? 'ยอดค้างจ่ายคงเหลือ' : 'ยอดค้างรับคงเหลือ'}</strong></td><td class="text-right font-bold">${fmtMoney(remaining)}</td></tr>
+      </table>
+    </div>
+
+    ${
+      activePayments.length
+        ? `
+      <div class="section-title">ประวัติการ${isPayable ? 'จ่ายชำระ' : 'รับชำระ'} (${activePayments.length} งวด)</div>
+      <table class="print-table compact">
+        <thead><tr><th>วันที่</th><th>ช่องทาง</th><th>เลขอ้างอิง / PV</th><th>หมายเหตุ</th><th class="text-right">จำนวนเงิน (บาท)</th></tr></thead>
+        <tbody>
+          ${activePayments
+            .map(
+              (p) => `
+            <tr>
+              <td>${fmtDate(p.paidAt, true)}</td>
+              <td>${escapeHtml(PAYMENT_METHOD_LABELS[p.method] || p.method)}</td>
+              <td class="tabular-nums">${escapeHtml([p.referenceNo, p.linkedPvDocNo].filter(Boolean).join(' • ') || '-')}</td>
+              <td>${escapeHtml(p.note || '-')}</td>
+              <td class="text-right tabular-nums font-bold">${fmtMoney(p.amount)}</td>
+            </tr>
+          `
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `
+        : ''
+    }
+
+    ${signatureBlock([
+      { role: 'ผู้จัดทำเอกสาร', name: d.issuedBy?.fullName },
+      { role: 'ฝ่ายบัญชีผู้ตรวจสอบ', name: '' },
+      { role: 'ผู้มีอำนาจอนุมัติ', name: '' },
+    ])}
+  `;
+}
+
+// 6.3 รายงานภาษีขายประจำเดือน (ภ.พ.30)
+function formatThaiMonthLabel(monthStr) {
+  const [y, m] = String(monthStr || '').split('-').map(Number);
+  const months = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  if (!y || !m || m < 1 || m > 12) return monthStr || '-';
+  return `${months[m - 1]} พ.ศ. ${y + 543}`;
+}
+
+function renderVatReport(data) {
+  const { month, rows = [], summary = {} } = data || {};
+  return `
+    ${headerBlock({
+      title: 'รายงานภาษีขาย (ภ.พ.30)',
+      subtitle: `เดือนภาษี ${formatThaiMonthLabel(month)}`,
+      docNo: `VAT-${month || ''}`,
+      date: new Date().toISOString(),
+    })}
+
+    <div class="info-grid">
+      <div class="info-row"><span class="info-label">จำนวนใบกำกับภาษี:</span><span class="tabular-nums font-bold">${fmtInt(summary.invoiceCount)} ฉบับ</span></div>
+      <div class="info-row"><span class="info-label">ใบลดหนี้ / ยกเลิก (VOID):</span><span class="tabular-nums">${fmtInt(summary.creditNoteCount)} / ${fmtInt(summary.voidCount)} ฉบับ</span></div>
+      <div class="info-row"><span class="info-label">มูลค่าสินค้า/บริการสุทธิ:</span><span class="tabular-nums font-bold">${fmtMoney(summary.netSubtotal)} บาท</span></div>
+      <div class="info-row"><span class="info-label">ภาษีขายสุทธิที่ต้องนำส่ง:</span><span class="tabular-nums font-bold" style="color:#1d4ed8;">${fmtMoney(summary.netVat)} บาท</span></div>
+    </div>
+
+    <table class="print-table compact">
+      <thead>
+        <tr>
+          <th style="width:32px;" class="text-center">ที่</th>
+          <th style="width:74px;">วันที่</th>
+          <th style="width:102px;">เลขที่ใบกำกับ</th>
+          <th>ชื่อผู้ซื้อสินค้า / ผู้รับบริการ</th>
+          <th style="width:92px;">เลขผู้เสียภาษี</th>
+          <th style="width:82px;" class="text-right">มูลค่าสินค้า</th>
+          <th style="width:72px;" class="text-right">VAT 7%</th>
+          <th style="width:86px;" class="text-right">รวมทั้งสิ้น</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          rows.length
+            ? rows
+                .map(
+                  (r, idx) => `
+          <tr style="${r.isVoid ? 'color:#64748b; text-decoration:line-through; background:#fff1f2;' : r.isCreditNote ? 'color:#b45309;' : ''}">
+            <td class="text-center tabular-nums">${idx + 1}</td>
+            <td class="tabular-nums">${fmtDate(r.issueDate)}</td>
+            <td class="tabular-nums font-bold">${escapeHtml(r.docNo)}</td>
+            <td>${escapeHtml(r.partyName)}${r.isVoid ? ' <strong>[ยกเลิก VOID]</strong>' : r.isCreditNote ? ' [ลดหนี้]' : ''}</td>
+            <td class="tabular-nums">${escapeHtml(r.partyTaxId || '-')}</td>
+            <td class="text-right tabular-nums">${fmtMoney(r.subtotal)}</td>
+            <td class="text-right tabular-nums">${fmtMoney(r.vatAmount)}</td>
+            <td class="text-right tabular-nums font-bold">${fmtMoney(r.grandTotal)}</td>
+          </tr>
+        `
+                )
+                .join('')
+            : '<tr><td colspan="8" class="text-center">- ไม่พบรายการใบกำกับภาษีในเดือนที่เลือก -</td></tr>'
+        }
+      </tbody>
+      <tfoot>
+        <tr style="background:#f1f5f9; font-weight:700;">
+          <td colspan="5" class="text-right">รวมสุทธิเดือนภาษี ${formatThaiMonthLabel(month)}</td>
+          <td class="text-right tabular-nums">${fmtMoney(summary.netSubtotal)}</td>
+          <td class="text-right tabular-nums">${fmtMoney(summary.netVat)}</td>
+          <td class="text-right tabular-nums">${fmtMoney(summary.netGrandTotal)}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="note-box" style="margin-top:8px;">
+      <strong>ภาษีขายสุทธิ (ตัวอักษร):</strong> (${bahtText(summary.netVat || 0)})
+      ${summary.usedMarginCount > 0 ? ` • หมายเหตุ: รวมรายการรถมือ 2 คิด VAT จากส่วนต่าง ${fmtInt(summary.usedMarginCount)} ฉบับ (VAT ${fmtMoney(summary.usedMarginVat)} บาท)` : ''}
+    </div>
+
+    ${signatureBlock([
+      { role: 'ผู้จัดทำรายงานภาษี', name: '' },
+      { role: 'หัวหน้าบัญชีผู้ตรวจสอบ', name: '' },
+      { role: 'กรรมการ / ผู้มีอำนาจลงนาม', name: '' },
+    ])}
+  `;
+}
+
+// 6.4 ใบสรุปกระทบยอดรับ-จ่ายประจำวัน (Daily Reconciliation)
+function renderDailyRecon(r) {
+  const methods = Object.entries(PAYMENT_METHOD_LABELS);
+  const fmtTimeOnly = (val) => {
+    if (!val) return '-';
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? '-' : d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  };
+  return `
+    ${headerBlock({
+      title: 'ใบสรุปกระทบยอดรับ-จ่ายประจำวัน',
+      subtitle: 'DAILY CASH & BANK RECONCILIATION',
+      docNo: `RECON-${r.date || ''}`,
+      date: `${r.date}T12:00:00+07:00`,
+    })}
+
+    <div class="info-grid">
+      <div class="info-row"><span class="info-label">รายรับรวมทั้งหมด:</span><span class="tabular-nums font-bold" style="color:#047857;">+${fmtMoney(r.totalIn)} บาท (${fmtInt(r.inflows?.length)} รายการ)</span></div>
+      <div class="info-row"><span class="info-label">รายจ่ายรวมทั้งหมด:</span><span class="tabular-nums font-bold" style="color:#be123c;">-${fmtMoney(r.totalOut)} บาท (${fmtInt(r.outflows?.length)} รายการ)</span></div>
+      <div class="info-row"><span class="info-label">กระแสเงินสดสุทธิ:</span><span class="tabular-nums font-bold" style="color:#1d4ed8;">${fmtMoney(r.netCashflow)} บาท</span></div>
+      <div class="info-row"><span class="info-label">ยอดสุทธิ (ตัวอักษร):</span><span>(${bahtText(r.netCashflow || 0)})</span></div>
+    </div>
+
+    <div class="section-title">1. สรุปยอดแยกตามช่องทางรับ-จ่าย</div>
+    <table class="print-table compact tabular-nums">
+      <thead><tr><th>ช่องทางชำระเงิน</th><th class="text-right">รายรับ (+)</th><th class="text-right">รายจ่าย (-)</th><th class="text-right">ยอดสุทธิคงเหลือ</th></tr></thead>
+      <tbody>
+        ${methods
+          .map(
+            ([k, lbl]) => `
+          <tr>
+            <td>${escapeHtml(lbl)}</td>
+            <td class="text-right">${fmtMoney(r.byMethodIn?.[k] || 0)}</td>
+            <td class="text-right">${fmtMoney(r.byMethodOut?.[k] || 0)}</td>
+            <td class="text-right font-bold">${fmtMoney(r.byMethodNet?.[k] ?? (Number(r.byMethodIn?.[k] || 0) - Number(r.byMethodOut?.[k] || 0)))}</td>
+          </tr>
+        `
+          )
+          .join('')}
+        <tr style="background:#f1f5f9; font-weight:700;">
+          <td>รวมทุกช่องทาง</td>
+          <td class="text-right">${fmtMoney(r.totalIn)}</td>
+          <td class="text-right">${fmtMoney(r.totalOut)}</td>
+          <td class="text-right">${fmtMoney(r.netCashflow)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="section-title">2. รายละเอียดรายการรับเงินเข้า (${fmtInt(r.inflows?.length)} รายการ)</div>
+    <table class="print-table compact">
+      <thead><tr><th style="width:48px;">เวลา</th><th style="width:105px;">เลขเอกสาร</th><th>ผู้จ่าย / ลูกค้า</th><th style="width:95px;">ช่องทาง</th><th style="width:95px;" class="text-right">จำนวนเงิน</th></tr></thead>
+      <tbody>
+        ${
+          (r.inflows || []).length
+            ? r.inflows
+                .map(
+                  (i) => `<tr><td class="tabular-nums">${fmtTimeOnly(i.paidAt)}</td><td class="tabular-nums font-bold">${escapeHtml(i.docNo)}</td><td>${escapeHtml(i.partyName)}</td><td>${escapeHtml(PAYMENT_METHOD_LABELS[i.method] || i.method)}</td><td class="text-right tabular-nums">${fmtMoney(i.amount)}</td></tr>`
+                )
+                .join('')
+            : '<tr><td colspan="5" class="text-center">- ไม่มีรายการรับเงิน -</td></tr>'
+        }
+      </tbody>
+    </table>
+
+    <div class="section-title">3. รายละเอียดรายการจ่ายเงินออก (${fmtInt(r.outflows?.length)} รายการ)</div>
+    <table class="print-table compact">
+      <thead><tr><th style="width:48px;">เวลา</th><th style="width:105px;">เลขเอกสาร</th><th>ผู้รับเงิน / คู่ค้า</th><th style="width:95px;">ช่องทาง</th><th style="width:95px;" class="text-right">จำนวนเงิน</th></tr></thead>
+      <tbody>
+        ${
+          (r.outflows || []).length
+            ? r.outflows
+                .map(
+                  (o) => `<tr><td class="tabular-nums">${fmtTimeOnly(o.paidAt)}</td><td class="tabular-nums font-bold">${escapeHtml(o.docNo)}</td><td>${escapeHtml(o.partyName)}</td><td>${escapeHtml(PAYMENT_METHOD_LABELS[o.method] || o.method)}</td><td class="text-right tabular-nums">${fmtMoney(o.amount)}</td></tr>`
+                )
+                .join('')
+            : '<tr><td colspan="5" class="text-center">- ไม่มีรายการจ่ายเงิน -</td></tr>'
+        }
+      </tbody>
+    </table>
+
+    ${signatureBlock([
+      { role: 'ผู้จัดทำ / แคชเชียร์', name: '' },
+      { role: 'ฝ่ายบัญชีผู้ตรวจสอบ', name: '' },
+      { role: 'ผู้จัดการ / ผู้อนุมัติ', name: '' },
     ])}
   `;
 }
@@ -1509,6 +1887,18 @@ function renderSheet() {
     case 'PAYMENT_VOUCHER':
       sheet.innerHTML = renderPaymentVoucher(currentData);
       break;
+    case 'CREDIT_NOTE':
+      sheet.innerHTML = renderCreditNote(currentData);
+      break;
+    case 'ACCOUNTING_DOC':
+      sheet.innerHTML = renderAccountingStatement(currentData);
+      break;
+    case 'VAT_REPORT':
+      sheet.innerHTML = renderVatReport(currentData);
+      break;
+    case 'DAILY_RECON':
+      sheet.innerHTML = renderDailyRecon(currentData);
+      break;
     case 'SERVICE_JOB':
       sheet.innerHTML = renderServiceJob(currentData);
       break;
@@ -1598,7 +1988,43 @@ async function init() {
     return;
   }
 
-  if (docType === 'TAX_INVOICE') {
+  if (docType === 'VAT_REPORT' || docType === 'DAILY_RECON') {
+    try {
+      const settingsRes = await api.get('/api/settings');
+      shop = settingsRes.data.shopProfile || {};
+      if (docType === 'VAT_REPORT') {
+        const month = params.get('month') || '';
+        const includeVoid = params.get('includeVoid') ?? '1';
+        const includeNoVat = params.get('includeNoVat') ?? '0';
+        const repRes = await api.get('/api/accounting/vat-report', {
+          month,
+          includeVoid,
+          includeNoVat,
+        });
+        currentData = repRes.data;
+        document.title = `รายงานภาษีขาย_${currentData.month || ''} — พิมพ์ A4 BW MOTOR`;
+        document.getElementById('toolbar-title').textContent = `รายงานภาษีขาย (ภ.พ.30) — ${formatThaiMonthLabel(
+          currentData.month
+        )}`;
+      } else {
+        const date = params.get('date') || '';
+        const recRes = await api.get('/api/accounting/reconciliation', { date });
+        currentData = recRes.data;
+        document.title = `กระทบยอดประจำวัน_${currentData.date || ''} — พิมพ์ A4 BW MOTOR`;
+        document.getElementById('toolbar-title').textContent = `ใบสรุปกระทบยอดรับ-จ่ายประจำวัน — ${currentData.date}`;
+      }
+      renderSheet();
+    } catch (err) {
+      document.getElementById('print-sheet').innerHTML = `
+        <div style="padding:40px; text-align:center; color:#be123c;">
+          <strong>ไม่สามารถโหลดรายงานได้</strong><br/>${escapeHtml(err.message)}
+        </div>
+      `;
+    }
+    return;
+  }
+
+  if (['TAX_INVOICE', 'CREDIT_NOTE'].includes(docType)) {
     const wrap = document.getElementById('copy-toggle-wrap');
     wrap.style.display = 'inline-block';
     document.querySelectorAll('input[name="copyMode"]').forEach((r) => {
@@ -1617,6 +2043,8 @@ async function init() {
     DELIVERY: `/api/deliveries/${docId}`,
     TAX_INVOICE: `/api/accounting/${docId}`,
     PAYMENT_VOUCHER: `/api/accounting/${docId}`,
+    CREDIT_NOTE: `/api/accounting/${docId}`,
+    ACCOUNTING_DOC: `/api/accounting/${docId}`,
     SERVICE_JOB: `/api/service-jobs/${docId}`,
     PART_REQUISITION: `/api/part-requisitions/${docId}`,
   };

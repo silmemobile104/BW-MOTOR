@@ -82,6 +82,7 @@ async function getPrep(req, res, next) {
       .populate('salesDealId', 'docNo saleType bundledAccessories')
       .populate('issuedParts.productId', 'sku name unit')
       .populate('issuedParts.issuedBy', 'fullName')
+      .populate('externalLaborItems.recordedBy', 'fullName')
       .populate('inspectedBy', 'fullName')
       .populate('createdBy', 'fullName')
       .lean();
@@ -249,9 +250,28 @@ async function issuePartToPrep(req, res, next) {
   }
 }
 
+function syncExternalLaborTotals(prep) {
+  const items = prep.externalLaborItems || [];
+  prep.externalLaborCost = round2(items.reduce((s, i) => s + Number(i.amount || 0), 0));
+  prep.externalLaborNote = items
+    .map((i) => String(i.description || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+function materializeLegacyLaborIfNeeded(prep) {
+  if ((prep.externalLaborItems || []).length === 0 && Number(prep.externalLaborCost || 0) > 0) {
+    prep.externalLaborItems.push({
+      description: String(prep.externalLaborNote || '').trim() || 'ค่าแรง/ค่าซ่อมภายนอก (รายการเดิม)',
+      amount: round2(prep.externalLaborCost),
+      recordedAt: prep.updatedAt || prep.createdAt || new Date(),
+    });
+  }
+}
+
 /**
  * Record external labor/recon cost on Doc 2 (Accounting / Management / Purchasing)
- * Triggers HARD LOCK #1: Auto Unit Costing immediately!
+ * Kept for backwards compatibility; prefer POST/DELETE /labor-items for itemized entries.
  */
 async function updatePrepLaborCost(req, res, next) {
   try {
@@ -262,12 +282,24 @@ async function updatePrepLaborCost(req, res, next) {
     const prep = await VehiclePrep.findById(req.params.id);
     if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
 
-    prep.externalLaborCost = Math.max(0, Number(externalLaborCost || 0));
-    prep.externalLaborNote = externalLaborNote;
+    const amt = Math.max(0, round2(externalLaborCost || 0));
+    const note = String(externalLaborNote || '').trim();
+    prep.externalLaborItems =
+      amt > 0
+        ? [
+            {
+              description: note || 'ค่าแรง/ค่าซ่อมภายนอก',
+              amount: amt,
+              recordedBy: req.user._id,
+              recordedAt: new Date(),
+            },
+          ]
+        : [];
+    syncExternalLaborTotals(prep);
     await prep.save();
 
-    // HARD LOCK #1: Auto Unit Costing
     const updatedVehicle = await recalculateVehicleCost(prep.vehicleId);
+    await prep.populate('externalLaborItems.recordedBy', 'fullName');
 
     await logAudit({
       user: req.user,
@@ -284,7 +316,130 @@ async function updatePrepLaborCost(req, res, next) {
     res.json({
       success: true,
       message: 'บันทึกค่าแรง/ค่าซ่อมภายนอก และอัปเดตต้นทุนรวมรายคันอัตโนมัติแล้ว',
-      data: sanitizeForRole(prep.toObject(), req.user.role),
+      data: sanitizeForRole(
+        { ...prep.toObject(), vehicleCostSummary: updatedVehicle?.costSummary || null },
+        req.user.role
+      ),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Append a new itemized external labor/repair cost entry (preserves existing/legacy entries)
+ */
+async function addPrepLaborItem(req, res, next) {
+  try {
+    if (!['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายบริหาร ฝ่ายบัญชี หรือฝ่ายจัดซื้อเท่านั้นที่สามารถบันทึกค่าแรง/ค่าซ่อมภายนอกได้');
+    }
+    const description = String(req.body.description || '').trim();
+    const amount = round2(req.body.amount || 0);
+    if (!description) {
+      throw createError(400, 'กรุณาระบุรายละเอียดค่าแรง/ค่าซ่อมภายนอก');
+    }
+    if (amount <= 0 || Number.isNaN(amount)) {
+      throw createError(400, 'กรุณาระบุจำนวนเงินค่าแรง/ค่าซ่อมมากกว่า 0 บาท');
+    }
+
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    materializeLegacyLaborIfNeeded(prep);
+    prep.externalLaborItems.push({
+      description,
+      amount,
+      recordedBy: req.user._id,
+      recordedAt: new Date(),
+    });
+    syncExternalLaborTotals(prep);
+    await prep.save();
+
+    const updatedVehicle = await recalculateVehicleCost(prep.vehicleId);
+    await prep.populate('externalLaborItems.recordedBy', 'fullName');
+
+    await logAudit({
+      user: req.user,
+      action: 'ADD_PREP_LABOR_ITEM',
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      after: {
+        description,
+        amount,
+        externalLaborCost: prep.externalLaborCost,
+        vehicleTotalCost: updatedVehicle?.costSummary?.totalCost,
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `เพิ่ม "${description}" (฿${amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) เข้าต้นทุนรถเรียบร้อยแล้ว`,
+      data: sanitizeForRole(
+        { ...prep.toObject(), vehicleCostSummary: updatedVehicle?.costSummary || null },
+        req.user.role
+      ),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Remove an itemized external labor/repair cost entry (also supports deleting a legacy single-value entry)
+ */
+async function deletePrepLaborItem(req, res, next) {
+  try {
+    if (!['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(req.user.role)) {
+      throw createError(403, 'เฉพาะฝ่ายบริหาร ฝ่ายบัญชี หรือฝ่ายจัดซื้อเท่านั้นที่สามารถลบรายการค่าแรง/ค่าซ่อมภายนอกได้');
+    }
+    const prep = await VehiclePrep.findById(req.params.id);
+    if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+
+    const { itemId } = req.params;
+    let removed = null;
+
+    if (itemId === 'legacy' && (prep.externalLaborItems || []).length === 0 && Number(prep.externalLaborCost || 0) > 0) {
+      removed = {
+        description: prep.externalLaborNote || 'ค่าแรง/ค่าซ่อมภายนอก (รายการเดิม)',
+        amount: prep.externalLaborCost,
+      };
+      prep.externalLaborItems = [];
+      prep.externalLaborCost = 0;
+      prep.externalLaborNote = '';
+    } else {
+      const target = prep.externalLaborItems.id(itemId);
+      if (!target) throw createError(404, 'ไม่พบรายการค่าแรง/ค่าซ่อมที่ต้องการลบ');
+      removed = { description: target.description, amount: target.amount };
+      target.deleteOne();
+      syncExternalLaborTotals(prep);
+    }
+
+    await prep.save();
+    const updatedVehicle = await recalculateVehicleCost(prep.vehicleId);
+    await prep.populate('externalLaborItems.recordedBy', 'fullName');
+
+    await logAudit({
+      user: req.user,
+      action: 'DELETE_PREP_LABOR_ITEM',
+      entity: 'VehiclePrep',
+      entityId: prep._id,
+      docNo: prep.docNo,
+      before: removed,
+      after: {
+        externalLaborCost: prep.externalLaborCost,
+        vehicleTotalCost: updatedVehicle?.costSummary?.totalCost,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: `ลบรายการ "${removed.description}" และอัปเดตต้นทุนรถเรียบร้อยแล้ว`,
+      data: sanitizeForRole(
+        { ...prep.toObject(), vehicleCostSummary: updatedVehicle?.costSummary || null },
+        req.user.role
+      ),
     });
   } catch (err) {
     next(err);
@@ -403,5 +558,7 @@ module.exports = {
   updatePrep,
   issuePartToPrep,
   updatePrepLaborCost,
+  addPrepLaborItem,
+  deletePrepLaborItem,
   submitQC,
 };

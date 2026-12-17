@@ -43,7 +43,7 @@ async function listDeals(req, res, next) {
     }
 
     const skip = (Number(page) - 1) * Number(limit);
-    const [items, total] = await Promise.all([
+    const [items, total, aggRows] = await Promise.all([
       SalesDeal.find(filter)
         .populate('customerId', 'fullName phone idCardOrTaxId')
         .populate('vehicleId', 'vin engineNo brand modelSnapshot color condition status licensePlate year')
@@ -55,7 +55,70 @@ async function listDeals(req, res, next) {
         .limit(Number(limit))
         .lean(),
       SalesDeal.countDocuments(filter),
+      SalesDeal.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            active: { $sum: { $cond: [{ $eq: ['$status', 'ACTIVE'] }, 1, 0] } },
+            financePending: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'ACTIVE'] },
+                      { $eq: ['$saleType', 'FINANCE'] },
+                      { $in: ['$financeInfo.financeStatus', ['NONE', 'SUBMITTED']] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            settlementPending: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'ACTIVE'] },
+                      { $ne: ['$settlementStatus', 'PAYMENT_VERIFIED'] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            verifiedReady: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'ACTIVE'] },
+                      { $eq: ['$settlementStatus', 'PAYMENT_VERIFIED'] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } },
+          },
+        },
+      ]),
     ]);
+
+    const agg = aggRows[0] || {};
+    const summary = {
+      total: agg.total || 0,
+      active: agg.active || 0,
+      financePending: agg.financePending || 0,
+      settlementPending: agg.settlementPending || 0,
+      verifiedReady: agg.verifiedReady || 0,
+      completed: agg.completed || 0,
+    };
 
     res.json({
       success: true,
@@ -63,6 +126,7 @@ async function listDeals(req, res, next) {
       total,
       page: Number(page),
       limit: Number(limit),
+      summary,
     });
   } catch (err) {
     next(err);
@@ -183,35 +247,46 @@ async function createDeal(req, res, next) {
     const customer = await Customer.findById(customerId);
     if (!customer) throw createError(404, 'ไม่พบข้อมูลลูกค้า');
 
-    // Aggregate bundled accessories by productId to prevent duplicate-row stock bypass
-    const qtyByProdId = new Map();
+    // Merge duplicate bundled accessories by productId to prevent duplicate-row stock bypass
+    const mergedAccMap = new Map();
     for (const acc of bundledAccessories) {
-      const pid = String(acc.productId || '');
+      const pid = String(acc?.productId || '').trim();
       if (!pid) continue;
-      qtyByProdId.set(pid, (qtyByProdId.get(pid) || 0) + Math.max(1, Number(acc.qty || 1)));
+      const qty = Math.max(1, Number(acc.qty || 1));
+      if (mergedAccMap.has(pid)) {
+        const prev = mergedAccMap.get(pid);
+        prev.qty += qty;
+        if (acc.unitPrice !== undefined && acc.unitPrice !== '') {
+          prev.unitPrice = Number(acc.unitPrice);
+        }
+      } else {
+        mergedAccMap.set(pid, {
+          productId: pid,
+          qty,
+          unitPrice: acc.unitPrice !== undefined && acc.unitPrice !== '' ? Number(acc.unitPrice) : undefined,
+        });
+      }
     }
 
     const builtAccessories = [];
     let bundledAccessoriesTotal = 0;
 
-    for (const acc of bundledAccessories) {
+    for (const acc of mergedAccMap.values()) {
       const prod = await Product.findById(acc.productId);
       if (!prod) throw createError(404, 'ไม่พบชุดแต่ง/สินค้าที่เลือกพ่วงยอดขาย');
-      const qty = Math.max(1, Number(acc.qty || 1));
-      const totalRequestedForProd = qtyByProdId.get(String(prod._id)) || qty;
-      if (prod.sellableQty < totalRequestedForProd) {
+      if (prod.sellableQty < acc.qty) {
         throw createError(
           400,
-          `สต็อกชุดแต่ง "${prod.name}" ไม่เพียงพอ (ขอใช้รวม ${totalRequestedForProd} ${prod.unit} / คงเหลือ ${prod.sellableQty} ${prod.unit})`
+          `สต็อกชุดแต่ง "${prod.name}" ไม่เพียงพอ (ขอใช้รวม ${acc.qty} ${prod.unit} / คงเหลือ ${prod.sellableQty} ${prod.unit})`
         );
       }
-      const unitPrice = Number(acc.unitPrice ?? prod.sellingPrice);
-      bundledAccessoriesTotal += unitPrice * qty;
+      const unitPrice = Math.max(0, Number(acc.unitPrice ?? prod.sellingPrice));
+      bundledAccessoriesTotal += round2(unitPrice * acc.qty);
       builtAccessories.push({
         productId: prod._id,
         sku: prod.sku,
         name: prod.name,
-        qty,
+        qty: acc.qty,
         unitPrice,
         unitCost: Number(prod.avgCost || 0),
       });
@@ -282,15 +357,22 @@ async function createDeal(req, res, next) {
     const expDays = Number(reservationDays || settings.reservationDefaultDays || 7);
 
     const payments = [];
+    const netCashPayable = Math.max(
+      0,
+      round2(finalVehiclePrice + bundledAccessoriesTotal - finalDiscount - finalTradeIn)
+    );
     if (Number(initialBookingAmount) > 0) {
       payments.push({
-        type: saleType === 'CASH' && Number(initialBookingAmount) >= finalVehiclePrice ? 'CASH' : 'BOOKING',
+        type:
+          saleType === 'CASH' && Number(initialBookingAmount) >= netCashPayable
+            ? 'CASH'
+            : 'BOOKING',
         amount: Number(initialBookingAmount),
         method: initialPaymentMethod || 'TRANSFER',
         paidAt: new Date(),
         slipFileId: initialSlipFileId || '',
         referenceNo: initialPaymentRef || '',
-        note: 'รับเงินจองพร้อมเปิดใบขาย',
+        note: 'รับเงินจอง/ชำระพร้อมเปิดใบขาย',
       });
     }
 
@@ -385,14 +467,15 @@ async function updateFinanceStatus(req, res, next) {
     if (deal.status !== 'ACTIVE') throw createError(400, 'รายการขายนี้ไม่ได้อยู่ในสถานะกำลังดำเนินการ');
     if (deal.saleType !== 'FINANCE') throw createError(400, 'รายการขายนี้เป็นการขายเงินสด');
 
-    const { financeStatus, financeNote, downPayment, termMonths, flatRate, financeCompanyId } =
+    const { financeStatus, financeNote, downPayment, termMonths, flatRate, fee, financeCompanyId } =
       req.body;
     const vehicle = await Vehicle.findById(deal.vehicleId);
 
     if (financeCompanyId) deal.financeInfo.financeCompanyId = financeCompanyId;
-    if (downPayment !== undefined) deal.financeInfo.downPayment = Number(downPayment);
+    if (downPayment !== undefined) deal.financeInfo.downPayment = Math.max(0, Number(downPayment));
     if (termMonths !== undefined) deal.financeInfo.termMonths = Number(termMonths);
-    if (flatRate !== undefined) deal.financeInfo.flatRate = Number(flatRate);
+    if (flatRate !== undefined) deal.financeInfo.flatRate = Math.max(0, Number(flatRate));
+    if (fee !== undefined) deal.financeInfo.fee = Math.max(0, Number(fee));
     if (financeNote !== undefined) deal.financeInfo.financeNote = financeNote;
 
     // Recalculate finance amount & monthly installment if figures changed

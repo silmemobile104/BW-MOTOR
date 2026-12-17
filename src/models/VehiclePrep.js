@@ -24,6 +24,16 @@ const issuedPartSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const externalLaborItemSchema = new mongoose.Schema(
+  {
+    description: { type: String, required: true, trim: true },
+    amount: { type: Number, required: true, min: 0 },
+    recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    recordedAt: { type: Date, default: Date.now },
+  },
+  { _id: true }
+);
+
 const photoSchema = new mongoose.Schema(
   {
     fileId: { type: String, required: true },
@@ -71,6 +81,10 @@ const vehiclePrepSchema = new mongoose.Schema(
     externalLaborNote: {
       type: String,
       default: '',
+    },
+    externalLaborItems: {
+      type: [externalLaborItemSchema],
+      default: [],
     },
     beforePhotos: {
       type: [photoSchema],

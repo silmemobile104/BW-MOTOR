@@ -467,16 +467,20 @@ async function billServiceJob(req, res, next) {
       }),
     ];
 
-    if (Number(job.discountAmount || 0) > 0) {
+    const grossTotal = round2(items.reduce((s, i) => s + Number(i.amount || 0), 0));
+    const discountAmt = Math.max(0, round2(job.discountAmount || 0));
+    if (discountAmt > 0) {
       items.push({
-        description: 'ส่วนลดค่าบริการศูนย์บริการ',
+        description: `หัก ส่วนลดค่าบริการศูนย์บริการ (ส่วนลด ${discountAmt.toLocaleString('th-TH', {
+          minimumFractionDigits: 2,
+        })} บาท — หักในยอดสุทธิแล้ว)`,
         qty: 1,
-        unitPrice: -round2(job.discountAmount),
-        amount: -round2(job.discountAmount),
+        unitPrice: 0,
+        amount: 0,
       });
     }
 
-    const rawTotal = Math.max(0, items.reduce((s, i) => s + i.amount, 0));
+    const rawTotal = Math.max(0, round2(grossTotal - discountAmt));
     const isClaimAr = billAs === 'AR_CLAIM';
     if (isClaimAr && !['MANAGEMENT', 'ACCOUNTING'].includes(req.user.role)) {
       throw createError(403, 'เฉพาะฝ่ายบัญชีหรือฝ่ายบริหารเท่านั้นที่ออกเอกสารตั้งลูกหนี้งานเคลม (AR_CLAIM) ได้');
