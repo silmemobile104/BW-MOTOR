@@ -126,11 +126,14 @@ vehicleSchema.pre('save', function recalcTotalCost(next) {
   if (this.costSummary) {
     const c = this.costSummary;
     c.totalCost =
-      Number(c.purchaseCost || 0) +
-      Number(c.reconPartsCost || 0) +
-      Number(c.reconLaborCost || 0) +
-      Number(c.accessoryCost || 0) +
-      Number(c.otherCost || 0);
+      Math.round(
+        (Number(c.purchaseCost || 0) +
+          Number(c.reconPartsCost || 0) +
+          Number(c.reconLaborCost || 0) +
+          Number(c.accessoryCost || 0) +
+          Number(c.otherCost || 0)) *
+          100
+      ) / 100;
   }
   next();
 });

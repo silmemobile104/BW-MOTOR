@@ -8,6 +8,7 @@ const { generateDocNo } = require('../utils/counter');
 const { sanitizeForRole } = require('../utils/sanitize');
 const { calculateVAT, round2 } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
+const { postJobDirectPartIssue, postServiceJobBill } = require('../services/ledgerService');
 const { createError } = require('../middlewares/errorHandler');
 
 function normalizeLaborItems(rawItems = []) {
@@ -362,6 +363,11 @@ async function issuePartToJob(req, res, next) {
       after: { sku: product.sku, qty: issueQty },
     });
 
+    const pushedPart = job.issuedParts[job.issuedParts.length - 1];
+    if (pushedPart) {
+      await postJobDirectPartIssue({ job, part: pushedPart, user: req.user });
+    }
+
     res.json({
       success: true,
       message: `เบิกอะไหล่ ${product.name} จำนวน ${issueQty} ${product.unit} เข้าใบงานเรียบร้อยแล้ว`,
@@ -541,6 +547,9 @@ async function billServiceJob(req, res, next) {
       docNo: job.jobNo,
       after: { accountingDocNo: accDoc.docNo, docType, grandTotal: accDoc.grandTotal },
     });
+
+    // Posts revenue & VAT only (parts COGS 5102/1302 already posted at physical issue)
+    await postServiceJobBill({ job, accDoc, user: req.user });
 
     res.json({
       success: true,

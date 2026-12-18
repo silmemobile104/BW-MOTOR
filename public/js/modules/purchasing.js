@@ -33,9 +33,11 @@ import {
   getSmartCardAgentUrl,
   REFERRAL_SOURCES,
 } from '../utils/smartcard.js';
+import { renderStatusPills, renderActionMenu, onActionMenu } from '../components/tableKit.js';
+import { renderEmptyState } from '../components/uiKit.js';
 
-export async function renderPurchasing(container, { user, canSeeCosts }) {
-  let state = { docType: '', approvalStatus: '', search: '' };
+export async function renderPurchasing(container, { user, canSeeCosts, routeParams = {} }) {
+  let state = { docType: '', approvalStatus: '', search: routeParams.search || '' };
   const [modelsRes, suppliersRes, productsRes] = await Promise.all([
     api.get('/api/bike-models'),
     api.get('/api/suppliers').catch(() => ({ data: [] })),
@@ -50,34 +52,37 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
   const canReceive = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
   let reqSeq = 0;
 
+  const TYPE_PILLS =
+    user.role === 'SALES'
+      ? [{ value: 'USED_APPRAISAL', label: 'ประเมินรับซื้อมือ 2 (ตีเทิร์น)' }]
+      : [
+          { value: '', label: 'ทั้งหมด' },
+          { value: 'USED_APPRAISAL', label: 'ประเมินรับซื้อมือ 2 (ใบที่ 1)' },
+          { value: 'NEW_BIKE_PO', label: 'สั่งซื้อรถมือ 1 (PO)' },
+          { value: 'PARTS_PO', label: 'สั่งซื้ออะไหล่/ชุดแต่ง (PO)' },
+        ];
+
   container.innerHTML = `
     <div class="space-y-4">
-      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <input id="pur-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหาเลขที่เอกสาร, VIN, ทะเบียน, รุ่นรถ..." class="input-field w-64" />
-          <select id="pur-type" class="input-field w-52">
-            <option value="">${user.role === 'SALES' ? 'ใบประเมินรับซื้อมือ 2 (ตีเทิร์น)' : 'ทุกประเภทเอกสาร'}</option>
-            <option value="USED_APPRAISAL">ใบประเมินรับซื้อมือ 2 (ใบที่ 1)</option>
-            ${
-              user.role !== 'SALES'
-                ? `<option value="NEW_BIKE_PO">ใบสั่งซื้อรถใหม่ (PO)</option>
-                   <option value="PARTS_PO">ใบสั่งซื้ออะไหล่/ชุดแต่ง (PO)</option>`
-                : ''
-            }
-          </select>
-          <select id="pur-status" class="input-field w-40">
-            <option value="">ทุกสถานะอนุมัติ</option>
-            <option value="DRAFT">ร่างเอกสาร</option>
-            <option value="PENDING">รออนุมัติ</option>
-            <option value="APPROVED">อนุมัติแล้ว</option>
-            <option value="REJECTED">ไม่อนุมัติ</option>
-          </select>
-        </div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div id="pur-type-pills">${renderStatusPills(TYPE_PILLS, state.docType, 'data-pur-type')}</div>
         <div class="flex flex-wrap gap-2">
           ${canCreateAppraisal ? `<button id="btn-new-appraisal" class="btn-primary"><i data-lucide="plus" class="w-4 h-4"></i> เปิดใบประเมินมือ 2 (ใบที่ 1)</button>` : ''}
           ${canCreatePO ? `<button id="btn-new-bike-po" class="btn-secondary"><i data-lucide="bike" class="w-4 h-4"></i> สั่งซื้อรถใหม่ (PO)</button>` : ''}
           ${canCreatePO ? `<button id="btn-new-parts-po" class="btn-secondary"><i data-lucide="package-plus" class="w-4 h-4"></i> สั่งซื้ออะไหล่/ชุดแต่ง (PO)</button>` : ''}
         </div>
+      </div>
+
+      <div class="card p-3.5 flex flex-wrap items-center gap-2">
+        <input id="pur-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหาเลขที่เอกสาร, VIN, ทะเบียน, รุ่นรถ..." class="input-field w-72" />
+        <select id="pur-status" class="input-field w-44">
+          <option value="">ทุกสถานะอนุมัติ</option>
+          <option value="DRAFT">ร่างเอกสาร</option>
+          <option value="PENDING">รออนุมัติ</option>
+          <option value="APPROVED">อนุมัติแล้ว</option>
+          <option value="REJECTED">ไม่อนุมัติ</option>
+        </select>
+        <button type="button" id="pur-reset" class="btn-ghost btn-sm text-xs ${state.search || state.approvalStatus || state.docType ? '' : 'hidden'}">ล้างตัวกรอง</button>
       </div>
 
       <div id="pur-results" class="card overflow-hidden"></div>
@@ -86,77 +91,103 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
 
   const resultsBox = container.querySelector('#pur-results');
 
+  onActionMenu(container, (ds) => {
+    if (ds.viewPur) openDetailModal(ds.viewPur);
+    if (ds.printPur) openPrintWindow('APPRAISAL', ds.printPur);
+    if (ds.pricePur) openPricingModal(ds.pricePur);
+    if (ds.receivePur) openReceiveModal(ds.receivePur);
+  });
+
+  function syncTypePills() {
+    container.querySelector('#pur-type-pills').innerHTML = renderStatusPills(TYPE_PILLS, state.docType, 'data-pur-type');
+    container.querySelectorAll('[data-pur-type]').forEach((b) => {
+      b.onclick = () => {
+        state.docType = b.dataset.purType;
+        syncTypePills();
+        load();
+      };
+    });
+    container.querySelector('#pur-reset')?.classList.toggle('hidden', !(state.search || state.approvalStatus || state.docType));
+  }
+
   async function load() {
     const seq = ++reqSeq;
     const res = await api.get('/api/purchases', state);
     if (seq !== reqSeq) return;
     const rows = res.data || [];
 
-    resultsBox.innerHTML = `
+    resultsBox.innerHTML = rows.length
+      ? `
       <div class="overflow-x-auto">
         <table class="data-table">
           <thead>
             <tr>
-              <th>เลขที่เอกสาร</th>
-              <th>ประเภท</th>
+              <th>เลขที่เอกสาร / วันที่</th>
               <th>รายละเอียด / คู่ค้า</th>
-              <th>อนุมัติ (บริหาร)</th>
-              <th>สถานะรับเข้าคลัง</th>
+              <th>อนุมัติ / รับเข้าคลัง</th>
               ${canSeeCosts ? '<th class="text-right">ยอดรวม / ราคาซื้อ</th>' : ''}
-              <th>วันที่สร้าง</th>
               <th class="text-right">จัดการ</th>
             </tr>
           </thead>
           <tbody>
-            ${
-              rows.length
-                ? rows
-                    .map(
-                      (r) => `
+            ${rows
+              .map((r) => {
+                const needPrice = canCreatePO && r.docType === 'USED_APPRAISAL' && r.approvalStatus !== 'APPROVED';
+                const needReceive = canReceive && r.approvalStatus === 'APPROVED' && r.receivedStatus !== 'RECEIVED';
+                const menuItems = [
+                  { label: 'ดูรายละเอียดเอกสาร', icon: 'eye', attrs: `data-view-pur="${r._id}"` },
+                  { label: 'พิมพ์เอกสาร A4', icon: 'printer', attrs: `data-print-pur="${r._id}"` },
+                ];
+                if (needPrice && needReceive) {
+                  menuItems.push({ label: 'เสนอราคาซื้อ', icon: 'tag', attrs: `data-price-pur="${r._id}"` });
+                }
+                const primaryBtn = needReceive
+                  ? `<button type="button" data-receive="${r._id}" class="btn-primary btn-sm">รับเข้าคลัง</button>`
+                  : needPrice
+                  ? `<button type="button" data-price="${r._id}" class="btn-primary btn-sm">เสนอราคาซื้อ</button>`
+                  : `<button type="button" data-view="${r._id}" class="btn-secondary btn-sm">ดูรายละเอียด</button>`;
+                const linkedVehId = r.linkedVehicleId?._id || r.linkedVehicleId || '';
+                return `
               <tr>
-                <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(r.docNo)}</td>
-                <td class="text-xs font-medium">${escapeHtml(DOC_TYPE_LABELS[r.docType] || r.docType)}</td>
+                <td class="whitespace-nowrap">
+                  <div class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(r.docNo)}</div>
+                  <div class="text-[11px] text-slate-400">${escapeHtml(DOC_TYPE_LABELS[r.docType] || r.docType)} • ${fmtDate(r.createdAt)}</div>
+                </td>
                 <td>
                   ${
                     r.docType === 'USED_APPRAISAL'
-                      ? `<div class="font-semibold text-slate-900">${escapeHtml(r.vehicleInfo?.brand)} ${escapeHtml(r.vehicleInfo?.modelName)} (${escapeHtml(r.vehicleInfo?.color || '-')}) ${r.isTradeIn ? '<span class="text-[11px] px-1.5 py-0.5 bg-sky-50 text-sky-700 rounded border border-sky-200">ตีเทิร์น</span>' : ''}</div>
+                      ? `${
+                          linkedVehId
+                            ? `<button type="button" data-veh360="${escapeHtml(String(linkedVehId))}" class="veh-link font-semibold text-slate-900">`
+                            : `<div class="font-semibold text-slate-900">`
+                        }${escapeHtml(r.vehicleInfo?.brand)} ${escapeHtml(r.vehicleInfo?.modelName)} (${escapeHtml(r.vehicleInfo?.color || '-')}) ${r.isTradeIn ? '<span class="text-[11px] px-1.5 py-0.5 bg-sky-50 text-sky-700 rounded border border-sky-200">ตีเทิร์น</span>' : ''}${linkedVehId ? '</button>' : '</div>'}
                          <div class="text-xs text-slate-500">ทะเบียน: ${escapeHtml(r.vehicleInfo?.licensePlate || '-')}${r.vehicleInfo?.licenseProvince ? ` (${escapeHtml(r.vehicleInfo.licenseProvince)})` : ''} • ตรวจสภาพ: ${r.inspectionCompleted ? '<span class="text-emerald-700 font-semibold">ตรวจแล้ว</span>' : '<span class="text-amber-700">รอตรวจ</span>'}</div>`
                       : `<div class="font-semibold text-slate-900">${escapeHtml(r.supplierId?.name || '-')}</div>
                          <div class="text-xs text-slate-500">${(r.items || []).map((i) => `${i.name} (${i.receivedQty}/${i.qty})`).join(' • ')}</div>`
                   }
                 </td>
-                <td>${statusBadge(r.approvalStatus)}</td>
-                <td>${statusBadge(r.receivedStatus)}</td>
-                ${canSeeCosts ? `<td class="text-right tabular-nums font-semibold">฿${fmtMoney(r.totalAmount)}</td>` : ''}
-                <td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(r.createdAt)}</td>
-                <td class="text-right whitespace-nowrap space-x-1">
-                  <button type="button" data-view="${r._id}" class="btn-secondary btn-sm">ดูรายละเอียด</button>
-                  ${
-                    canCreatePO && r.docType === 'USED_APPRAISAL' && r.approvalStatus !== 'APPROVED'
-                      ? `<button type="button" data-price="${r._id}" class="btn-primary btn-sm">เสนอราคาซื้อ</button>`
-                      : ''
-                  }
-                  ${
-                    canReceive && r.approvalStatus === 'APPROVED' && r.receivedStatus !== 'RECEIVED'
-                      ? `<button type="button" data-receive="${r._id}" class="btn-emerald btn-sm">รับเข้าคลัง</button>`
-                      : ''
-                  }
-                  <button type="button" data-print="${r._id}" class="btn-secondary btn-sm" title="พิมพ์เอกสาร A4"><i data-lucide="printer" class="w-3.5 h-3.5"></i></button>
+                <td>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    ${statusBadge(r.approvalStatus)}
+                    ${statusBadge(r.receivedStatus)}
+                  </div>
                 </td>
-              </tr>
-            `
-                    )
-                    .join('')
-                : `<tr><td colspan="${canSeeCosts ? 8 : 7}" class="text-center py-10 text-slate-400">ไม่พบเอกสารในระบบ</td></tr>`
-            }
+                ${canSeeCosts ? `<td class="text-right tabular-nums font-semibold text-slate-900">฿${fmtMoney(r.totalAmount)}</td>` : ''}
+                <td class="text-right whitespace-nowrap">
+                  <div class="inline-flex items-center gap-1.5">
+                    ${primaryBtn}
+                    ${renderActionMenu(menuItems)}
+                  </div>
+                </td>
+              </tr>`;
+              })
+              .join('')}
           </tbody>
         </table>
       </div>
-    `;
+    `
+      : renderEmptyState({ icon: 'shopping-bag', title: 'ไม่พบเอกสารจัดซื้อตามเงื่อนไข', subtitle: 'ลองเปลี่ยนคำค้นหาหรือสร้างใบประเมิน/PO ใหม่' });
 
-    resultsBox.querySelectorAll('[data-print]').forEach((b) => {
-      b.onclick = () => openPrintWindow('APPRAISAL', b.dataset.print);
-    });
     resultsBox.querySelectorAll('[data-view]').forEach((b) => {
       b.onclick = () => openDetailModal(b.dataset.view);
     });
@@ -172,16 +203,22 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
 
   bindLiveSearch(container.querySelector('#pur-search'), (val) => {
     state.search = val;
-    load();
-  });
-  container.querySelector('#pur-type').addEventListener('change', (e) => {
-    state.docType = e.target.value;
+    syncTypePills();
     load();
   });
   container.querySelector('#pur-status').addEventListener('change', (e) => {
     state.approvalStatus = e.target.value;
+    syncTypePills();
     load();
   });
+  container.querySelector('#pur-reset')?.addEventListener('click', () => {
+    state = { docType: '', approvalStatus: '', search: '' };
+    container.querySelector('#pur-search').value = '';
+    container.querySelector('#pur-status').value = '';
+    syncTypePills();
+    load();
+  });
+  syncTypePills();
   container.querySelector('#btn-new-appraisal')?.addEventListener('click', openNewAppraisalModal);
   container.querySelector('#btn-new-bike-po')?.addEventListener('click', openNewBikePoModal);
   container.querySelector('#btn-new-parts-po')?.addEventListener('click', openNewPartsPoModal);
@@ -816,7 +853,7 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
                   <input type="number" min="1" required data-idx="${idx}" data-field="qty" value="${item.qty}" placeholder="จำนวน" class="input-field bg-white text-xs tabular-nums" />
                 </div>
                 <div class="col-span-6 sm:col-span-4">
-                  <label class="text-[11px] font-medium text-slate-600">ราคาทุน/คัน (บาท)</label>
+                  <label class="text-[11px] font-medium text-slate-600">ราคาทุน/คัน (บาท • รวม VAT 7%)</label>
                   <input type="number" min="0" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" placeholder="ระบุราคาทุน" class="input-field bg-white text-xs tabular-nums" />
                 </div>
                 <div class="col-span-1 text-right">
@@ -1066,7 +1103,7 @@ export async function renderPurchasing(container, { user, canSeeCosts }) {
                 <input type="number" min="1" required data-idx="${idx}" data-field="qty" value="${item.qty}" placeholder="จำนวน" class="input-field bg-white text-xs tabular-nums" />
               </div>
               <div class="col-span-6 sm:col-span-3">
-                <label class="text-[11px] font-medium text-slate-600">ต้นทุน/หน่วย (บาท)</label>
+                <label class="text-[11px] font-medium text-slate-600">ต้นทุน/หน่วย (บาท • รวม VAT 7%)</label>
                 <input type="number" min="0" step="0.01" data-idx="${idx}" data-field="unitCost" value="${item.unitCost}" placeholder="ระบุต้นทุน" class="input-field bg-white text-xs tabular-nums" />
               </div>
               <div class="col-span-2 sm:col-span-1 text-right">

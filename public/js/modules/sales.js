@@ -35,6 +35,8 @@ import {
   getSmartCardAgentUrl,
   REFERRAL_SOURCES,
 } from '../utils/smartcard.js';
+import { renderVehicleLink } from '../components/tableKit.js';
+import { renderEmptyState } from '../components/uiKit.js';
 
 const FINANCE_TERMS = [12, 24, 36, 48, 60];
 const REFERRAL_DETAIL_SOURCES = new Set(['พนักงานแนะนำ', 'คนรู้จักแนะนำ', 'อื่นๆ']);
@@ -98,6 +100,28 @@ function lookupFinanceRate(financeCompany, condition = 'NEW', termMonths = 36) {
   );
 }
 
+function getCompanyTerms(financeCompany, condition = 'NEW') {
+  const list = (financeCompany?.rateTables || [])
+    .filter((r) => r.condition === condition && Number.isInteger(Number(r.termMonths)) && Number(r.termMonths) > 0)
+    .map((r) => Number(r.termMonths));
+  const unique = Array.from(new Set(list)).sort((a, b) => a - b);
+  return unique.length ? unique : FINANCE_TERMS;
+}
+
+function getAllAvailableTerms(companies = [], condition = 'NEW', extraTerm = null) {
+  const set = new Set();
+  for (const fc of companies) {
+    for (const r of fc?.rateTables || []) {
+      if (r.condition === condition && Number(r.termMonths) > 0) {
+        set.add(Number(r.termMonths));
+      }
+    }
+  }
+  if (extraTerm && Number(extraTerm) > 0) set.add(Number(extraTerm));
+  const unique = Array.from(set).sort((a, b) => a - b);
+  return unique.length ? unique : FINANCE_TERMS;
+}
+
 async function copyShareText(text, successMsg = 'คัดลอกตารางผ่อนเรียบร้อย — นำไปวางส่ง LINE ลูกค้าได้ทันที') {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -118,9 +142,9 @@ async function copyShareText(text, successMsg = 'คัดลอกตารา�
   }
 }
 
-export async function renderSales(container, { user, allowedMenus = [], canSeeCosts }) {
+export async function renderSales(container, { user, allowedMenus = [], canSeeCosts, routeParams = {} }) {
   let state = {
-    search: '',
+    search: routeParams.search || '',
     saleType: '',
     financeStatus: '',
     settlementStatus: '',
@@ -248,13 +272,11 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
         <table class="data-table">
           <thead>
             <tr>
-              <th>เลขที่ใบที่ 3</th>
-              <th>ลูกค้า / รุ่นรถ</th>
+              <th>เลขที่ใบขาย (ใบที่ 3)</th>
+              <th>ลูกค้า / รถ</th>
               <th>ประเภท / ไฟแนนซ์</th>
-              <th class="text-right">ชุดแต่งพ่วง</th>
-              <th class="text-right">ยอดจัด / ค่างวด</th>
-              <th>สถานะไฟแนนซ์</th>
-              <th>บัญชี (ใบที่ 3)</th>
+              <th class="text-right">ยอดขาย / ค่างวด</th>
+              <th>ไฟแนนซ์ / บัญชี (ใบที่ 3)</th>
               ${canSeeCosts ? '<th class="text-right">กำไรสุทธิ</th>' : ''}
               <th class="text-right">จัดการ</th>
             </tr>
@@ -272,31 +294,31 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
               <tr class="${d.status === 'CANCELLED' ? 'opacity-60 bg-slate-50/70' : ''}">
                 <td class="whitespace-nowrap">
                   <div class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(d.docNo)}</div>
-                  <div class="text-[11px] text-slate-500">${fmtDate(d.createdAt)}</div>
+                  <div class="text-[11px] text-slate-400">${fmtDate(d.createdAt)}</div>
                 </td>
                 <td>
                   <div class="font-semibold text-slate-900">${escapeHtml(d.customerId?.fullName)}</div>
-                  <div class="text-xs text-slate-500">
-                    ${escapeHtml(d.vehicleId?.brand)} ${escapeHtml(d.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(d.vehicleId?.color)})
-                    ${d.discountAmount > 0 ? `<span class="text-rose-600">• ลด ฿${fmtMoney(d.discountAmount)} (${escapeHtml(statusLabel(d.discountApprovalStatus))})</span>` : ''}
-                  </div>
+                  ${d.vehicleId ? renderVehicleLink(d.vehicleId, { showCondition: false }) : ''}
+                  ${d.discountAmount > 0 ? `<div class="text-[11px] text-rose-600 mt-0.5">ลด ฿${fmtMoney(d.discountAmount)} (${escapeHtml(statusLabel(d.discountApprovalStatus))})</div>` : ''}
                 </td>
                 <td class="text-xs">
-                  <div class="font-semibold">${DOC_TYPE_LABELS[d.saleType]}</div>
+                  <div class="font-semibold text-slate-800">${DOC_TYPE_LABELS[d.saleType]}</div>
                   <div class="text-slate-500">${escapeHtml(d.financeInfo?.financeCompanyId?.name || '-')}</div>
-                </td>
-                <td class="text-right tabular-nums text-xs">
-                  ${accSum > 0 ? `<strong class="text-[#1D4ED8]">+฿${fmtMoney(accSum)}</strong><div class="text-slate-400">${d.bundledAccessories.length} รายการ</div>` : '-'}
                 </td>
                 <td class="text-right tabular-nums text-xs whitespace-nowrap">
                   ${
                     d.saleType === 'FINANCE'
-                      ? `<div class="font-semibold">จัด ฿${fmtMoney(d.financeInfo?.financeAmount)}</div><div class="text-slate-500">฿${fmtInt(d.financeInfo?.monthlyPayment)} × ${d.financeInfo?.termMonths} งวด</div>`
-                      : `<div class="font-semibold">฿${fmtMoney(d.vehiclePrice + accSum - d.discountAmount)}</div><div class="text-slate-400">ชำระสด</div>`
+                      ? `<div class="font-semibold text-slate-900">จัด ฿${fmtMoney(d.financeInfo?.financeAmount)}</div><div class="text-slate-500">฿${fmtInt(d.financeInfo?.monthlyPayment)} × ${d.financeInfo?.termMonths} งวด</div>`
+                      : `<div class="font-semibold text-slate-900">฿${fmtMoney(d.vehiclePrice + accSum - d.discountAmount)}</div><div class="text-slate-400">ชำระสด</div>`
                   }
+                  ${accSum > 0 ? `<div class="text-[11px] text-[#1D4ED8]">+ชุดแต่ง ฿${fmtMoney(accSum)} (${d.bundledAccessories.length})</div>` : ''}
                 </td>
-                <td class="whitespace-nowrap">${d.saleType === 'CASH' ? '<span class="text-xs text-slate-400">เงินสด</span>' : statusBadge(d.financeInfo?.financeStatus)}</td>
-                <td class="whitespace-nowrap">${statusBadge(d.settlementStatus)}</td>
+                <td>
+                  <div class="flex flex-wrap items-center gap-1">
+                    ${d.saleType === 'CASH' ? '' : statusBadge(d.financeInfo?.financeStatus)}
+                    ${statusBadge(d.settlementStatus)}
+                  </div>
+                </td>
                 ${
                   canSeeCosts
                     ? `<td class="text-right tabular-nums font-bold whitespace-nowrap ${(d.costingSnapshot?.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}">฿${fmtMoney(d.costingSnapshot?.netProfit)}</td>`
@@ -310,7 +332,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
             `;
                     })
                     .join('')
-                : `<tr><td colspan="${canSeeCosts ? 9 : 8}" class="text-center py-10 text-slate-400">ไม่พบรายการขายตามเงื่อนไขที่เลือก</td></tr>`
+                : `<tr><td colspan="${canSeeCosts ? 7 : 6}" class="p-0">${renderEmptyState({ icon: 'badge-dollar-sign', title: 'ไม่พบรายการขายตามเงื่อนไข', compact: true })}</td></tr>`
             }
           </tbody>
         </table>
@@ -485,11 +507,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
             </div>
             <div id="sim-term-wrap" class="hidden">
               <label class="text-[11px] font-semibold text-slate-600 block mb-1">เลือกงวดที่ต้องการเทียบ</label>
-              <div class="flex gap-1">
-                ${FINANCE_TERMS.map(
-                  (t) => `<button type="button" data-sim-term="${t}" class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition">${t} งวด</button>`
-                ).join('')}
-              </div>
+              <div id="sim-term-pills" class="flex flex-wrap gap-1"></div>
             </div>
           </div>
 
@@ -573,19 +591,38 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
           active ? 'bg-[#1D4ED8] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200'
         }`;
       });
-      overlay.querySelectorAll('[data-sim-term]').forEach((b) => {
-        const active = Number(b.dataset.simTerm) === simTerm;
-        b.className = `px-2.5 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition ${
-          active
-            ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-            : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
-        }`;
-      });
       overlay.querySelector('#sim-co-wrap').classList.toggle('hidden', simMode !== 'BY_COMPANY');
       overlay.querySelector('#sim-term-wrap').classList.toggle('hidden', simMode !== 'COMPARE_ALL');
 
       const nums = getSimNumbers();
       const fc = financeCompanies.find((f) => f._id === simCompanyId) || financeCompanies[0] || null;
+      const companyTerms = getCompanyTerms(fc, simCondition);
+      const allTerms = getAllAvailableTerms(financeCompanies, simCondition);
+      const activeTerms = simMode === 'BY_COMPANY' ? companyTerms : allTerms;
+      if (!activeTerms.includes(simTerm)) {
+        simTerm = activeTerms[0] || 36;
+      }
+
+      const simTermPillsBox = overlay.querySelector('#sim-term-pills');
+      if (simTermPillsBox) {
+        simTermPillsBox.innerHTML = allTerms
+          .map((t) => {
+            const active = t === simTerm;
+            return `<button type="button" data-sim-term="${t}" class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition ${
+              active
+                ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+            }">${t} งวด</button>`;
+          })
+          .join('');
+        simTermPillsBox.querySelectorAll('[data-sim-term]').forEach((b) => {
+          b.onclick = () => {
+            simTerm = Number(b.dataset.simTerm);
+            renderSim();
+          };
+        });
+      }
+
       const activeRateObj = lookupFinanceRate(fc, simCondition, simTerm) || { flatRateMonthly: 1.5, fee: 0 };
       const activeCalc = calcFinanceLocal({
         ...nums,
@@ -636,7 +673,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
               </tr>
             </thead>
             <tbody>
-              ${FINANCE_TERMS.map((t) => {
+              ${companyTerms.map((t) => {
                 const rt = lookupFinanceRate(fc, simCondition, t);
                 const c = calcFinanceLocal({
                   ...nums,
@@ -764,7 +801,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
         `เงินดาวน์: ฿${fmtInt(nums.downPayment)}${nums.tradeIn > 0 ? ` + ตีเทิร์น ฿${fmtInt(nums.tradeIn)}` : ''}`,
         `ไฟแนนซ์: ${fc?.name || '-'}`,
         `--------------------`,
-        ...FINANCE_TERMS.map((t) => {
+        ...getCompanyTerms(fc, simCondition).map((t) => {
           const rt = lookupFinanceRate(fc, simCondition, t);
           const c = calcFinanceLocal({
             ...nums,
@@ -1651,6 +1688,10 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
       const fc = financeCompanies.find((f) => f._id === selectedFinanceCompanyId);
       if (!fc) return;
       const cond = selectedVehicle?.condition || 'NEW';
+      const terms = getCompanyTerms(fc, cond);
+      if (!terms.includes(selectedTerm)) {
+        selectedTerm = terms[0] || 36;
+      }
       const rt = lookupFinanceRate(fc, cond, selectedTerm);
       if (rt) {
         rateInp.value = String(rt.flatRateMonthly);
@@ -1723,6 +1764,15 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
       const bookingToday = Math.max(0, Number(bookingAmtInp.value || 0));
       const fc = financeCompanies.find((f) => f._id === selectedFinanceCompanyId) || null;
       const cond = selectedVehicle?.condition || 'NEW';
+      const availableTerms = fc ? getCompanyTerms(fc, cond) : FINANCE_TERMS;
+      if (fc && !availableTerms.includes(selectedTerm)) {
+        selectedTerm = availableTerms[0] || 36;
+        const snappedRt = lookupFinanceRate(fc, cond, selectedTerm);
+        if (snappedRt) {
+          rateInp.value = String(snappedRt.flatRateMonthly);
+          feeInp.value = String(snappedRt.fee || 0);
+        }
+      }
       const activeRt = lookupFinanceRate(fc, cond, selectedTerm);
       const effectiveRate =
         rateInp.value !== '' ? Number(rateInp.value) : activeRt ? activeRt.flatRateMonthly : fc ? 1.5 : 0;
@@ -1741,7 +1791,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
 
       if (selectedSaleType === 'FINANCE') {
         if (!fc) {
-          termTableBox.innerHTML = `<div class="py-4 px-3 text-center text-xs text-slate-400 bg-slate-50/70">เลือก <strong>บริษัทไฟแนนซ์ภายนอก</strong> ด้านบน เพื่อแสดงตารางเปรียบเทียบค่างวด 12 / 24 / 36 / 48 / 60 งวด</div>`;
+          termTableBox.innerHTML = `<div class="py-4 px-3 text-center text-xs text-slate-400 bg-slate-50/70">เลือก <strong>บริษัทไฟแนนซ์ภายนอก</strong> ด้านบน เพื่อแสดงตารางเปรียบเทียบค่างวดตามที่ตั้งค่าไว้</div>`;
         } else {
           termTableBox.innerHTML = `
             <table class="data-table">
@@ -1755,7 +1805,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
                 </tr>
               </thead>
               <tbody>
-                ${FINANCE_TERMS.map((t) => {
+                ${availableTerms.map((t) => {
                   const isSel = t === selectedTerm;
                   const rt = lookupFinanceRate(fc, cond, t);
                   const rowRate = isSel && rateInp.value !== '' ? Number(rateInp.value) : rt ? rt.flatRateMonthly : 1.5;
@@ -1891,7 +1941,7 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
           `เงินดาวน์: ฿${fmtInt(down)}${tradeIn > 0 ? ` + ตีเทิร์น ฿${fmtInt(tradeIn)}` : ''}`,
           fc ? `ไฟแนนซ์: ${fc.name}` : '',
           `--------------------`,
-          ...FINANCE_TERMS.map((t) => {
+          ...getCompanyTerms(fc, cond).map((t) => {
             const rt = lookupFinanceRate(fc, cond, t);
             const r = t === selectedTerm && rateInp.value !== '' ? Number(rateInp.value) : rt ? rt.flatRateMonthly : 1.5;
             const c = calcFinanceLocal({ vehiclePrice: vPrice, accTotal, discount: disc, downPayment: down, tradeIn, flatRate: r, termMonths: t });
@@ -2202,7 +2252,13 @@ export async function renderSales(container, { user, allowedMenus = [], canSeeCo
               <div>
                 <label class="text-xs font-semibold text-slate-600">งวด (เดือน)</label>
                 <select name="termMonths" class="input-field text-xs tabular-nums">
-                  ${FINANCE_TERMS.map((t) => `<option value="${t}" ${Number(d.financeInfo?.termMonths) === t ? 'selected' : ''}>${t} งวด</option>`).join('')}
+                  ${getAllAvailableTerms(
+                    financeCompanies,
+                    d.vehicleId?.condition || 'NEW',
+                    Number(d.financeInfo?.termMonths || 0)
+                  )
+                    .map((t) => `<option value="${t}" ${Number(d.financeInfo?.termMonths) === t ? 'selected' : ''}>${t} งวด</option>`)
+                    .join('')}
                 </select>
               </div>
               <div>

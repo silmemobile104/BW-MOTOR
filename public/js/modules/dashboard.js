@@ -119,12 +119,40 @@ export async function renderDashboard(container, { user, navigate, canSeeCosts }
           <div class="mt-2 text-2xl font-display font-bold text-rose-700 tabular-nums">฿${fmtMoney(fin.apSupplierOutstanding)}</div>
           <div class="mt-1 text-xs text-slate-500">รอจ่ายชำระ ${fmtInt(fin.apSupplierCount)} เอกสาร</div>
         </div>
-        <div class="card p-5 border-l-4 border-l-slate-700">
+        <div class="card p-5 border-l-4 border-l-slate-700 cursor-pointer hover:border-blue-300 transition" data-go="financial-reports">
           <div class="text-xs font-semibold text-slate-500">มูลค่าต้นทุนรถในสต็อกรวม</div>
           <div class="mt-2 text-2xl font-display font-bold text-slate-900 tabular-nums">฿${fmtMoney(fin.vehicleInventoryValue)}</div>
-          <div class="mt-1 text-xs text-slate-500">รวมต้นทุนซื้อ + อะไหล่/ค่าแรงปรับสภาพ</div>
+          <div class="mt-1 text-xs text-slate-500">${fin.ledgerSummary ? `อะไหล่ ฿${fmtMoney(fin.ledgerSummary.partsInventoryValue)} • คลิกดูรายงานเงินจม` : 'รวมต้นทุนซื้อ + อะไหล่/ค่าแรงปรับสภาพ'}</div>
         </div>
       </div>
+      ${
+        fin.ledgerSummary
+          ? `
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div class="card p-3.5 cursor-pointer hover:border-emerald-400 transition" data-go="financial-reports">
+          <div class="text-slate-500 font-semibold">เงินสด + เงินฝากธนาคาร (1101/1102)</div>
+          <div class="font-display text-lg font-bold text-emerald-700 tabular-nums mt-0.5">฿${fmtMoney(fin.ledgerSummary.totalCash)}</div>
+          <div class="text-slate-400 tabular-nums">สด ฿${fmtMoney(fin.ledgerSummary.cash1101)} • ธนาคาร ฿${fmtMoney(fin.ledgerSummary.bank1102)}</div>
+        </div>
+        <div class="card p-3.5 cursor-pointer hover:border-amber-400 transition" data-go="financial-reports">
+          <div class="text-slate-500 font-semibold">เงินจองลูกค้าต้องกันไว้ (2201)</div>
+          <div class="font-display text-lg font-bold text-amber-700 tabular-nums mt-0.5">฿${fmtMoney(fin.ledgerSummary.deposits2201)}</div>
+          <div class="text-slate-400">ยังไม่รับรู้เป็นรายได้จนกว่าจะส่งมอบ</div>
+        </div>
+        <div class="card p-3.5 cursor-pointer hover:border-blue-400 transition" data-go="financial-reports">
+          <div class="text-slate-500 font-semibold">เงินสดสุทธิใช้ได้จริง (หลังหักเงินจอง)</div>
+          <div class="font-display text-lg font-bold ${fin.ledgerSummary.freeCashAfterDeposits >= 0 ? 'text-[#1D4ED8]' : 'text-rose-700'} tabular-nums mt-0.5">฿${fmtMoney(fin.ledgerSummary.freeCashAfterDeposits)}</div>
+          <div class="text-slate-400">คลิกดูงบ P&amp;L และงบดุลย่อ</div>
+        </div>
+        <div class="card p-3.5 cursor-pointer hover:border-purple-400 transition" data-go="financial-reports">
+          <div class="text-slate-500 font-semibold">เงินถอนใช้ส่วนตัวสะสม (3201)</div>
+          <div class="font-display text-lg font-bold text-purple-700 tabular-nums mt-0.5">฿${fmtMoney(fin.ledgerSummary.ownerDrawings3201)}</div>
+          <div class="text-slate-400">แยกออกจากค่าใช้จ่ายร้านในงบ P&amp;L</div>
+        </div>
+      </div>
+      `
+          : ''
+      }
       `
           : ''
       }
@@ -157,8 +185,10 @@ export async function renderDashboard(container, { user, navigate, canSeeCosts }
                           (v) => `
                   <tr>
                     <td>
-                      <div class="font-semibold text-slate-800">${escapeHtml(v.brand)} ${escapeHtml(v.modelSnapshot?.modelName || '')}</div>
-                      <div class="text-xs text-slate-500 tabular-nums">${escapeHtml(v.vin)} • ${escapeHtml(v.color)}</div>
+                      <button type="button" data-veh360="${escapeHtml(String(v._id || ''))}" class="veh-link block text-left">
+                        <div class="font-semibold text-slate-800">${escapeHtml(v.brand)} ${escapeHtml(v.modelSnapshot?.modelName || '')}</div>
+                        <div class="text-xs text-slate-500 tabular-nums">${escapeHtml(v.vin)} • ${escapeHtml(v.color)}</div>
+                      </button>
                     </td>
                     <td>${escapeHtml(DOC_TYPE_LABELS[v.condition] || v.condition)}</td>
                     <td class="text-right tabular-nums font-medium">฿${fmtMoney(v.sellingPrice)}</td>

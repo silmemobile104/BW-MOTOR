@@ -15,6 +15,12 @@ import {
   PART_REQ_REF_LABELS,
 } from '../utils/format.js';
 import { parseThaiAddress, calcAgeFromIso } from '../utils/smartcard.js';
+import {
+  renderJournalEntryPrint,
+  renderPnlPrint,
+  renderBalanceSheetPrint,
+  renderExecutiveReportPrint,
+} from './printFinancial.js';
 
 const params = new URLSearchParams(window.location.search);
 const docType = (params.get('type') || '').toUpperCase();
@@ -23,6 +29,7 @@ const sourceType = (params.get('source') || '').toUpperCase();
 let copyMode = params.get('copy') === '1' ? 'COPY' : 'ORIGINAL';
 let autoFillEnabled = Boolean(docId && sourceType);
 let openTransferMode = params.get('openTransfer') === '1';
+let contractTwoCopies = params.get('copies') === '2';
 
 let shop = null;
 let currentData = null;
@@ -1502,7 +1509,7 @@ function dot(flexGrow = 1, value = '', { fixedWidth = '', left = false, small = 
 }
 
 // 8. สัญญาซื้อขายรถจักรยานยนต์ (1 หน้า A4 ตรงตามต้นฉบับ — รองรับทั้งกรอกอัตโนมัติและแบบเปล่า)
-function renderBlankSaleContract(breakBefore = false, formData = null) {
+function renderBlankSaleContract(breakBefore = false, formData = null, copyForLabel = '') {
   const d = autoFillEnabled ? formData : null;
   const seller = d?.seller || emptyParty();
   const buyer = d?.buyer || emptyParty();
@@ -1620,7 +1627,7 @@ function renderBlankSaleContract(breakBefore = false, formData = null) {
       </div>
 
       <div class="bc-para" style="margin-top: 4px;">
-        สัญญานี้ทำขึ้นเป็นสองฉบับ มีข้อความถูกต้องตรงกัน ทั้งสองฝ่ายได้ทราบและเข้าใจข้อความโดยตลอดดีแล้ว เห็นว่าตรงตามเจตนาของตน จึงได้ลงลายมือชื่อ ไว้เป็นสำคัญต่อหน้าพยาน และต่างยึดถือไว้ฝ่ายละฉบับ ฉบับนี้สำหรับ${dot(0, '', { fixedWidth: '115px' })}
+        สัญญานี้ทำขึ้นเป็นสองฉบับ มีข้อความถูกต้องตรงกัน ทั้งสองฝ่ายได้ทราบและเข้าใจข้อความโดยตลอดดีแล้ว เห็นว่าตรงตามเจตนาของตน จึงได้ลงลายมือชื่อ ไว้เป็นสำคัญต่อหน้าพยาน และต่างยึดถือไว้ฝ่ายละฉบับ ฉบับนี้สำหรับ${dot(0, copyForLabel, { fixedWidth: '115px' })}
       </div>
 
       <div class="bc-sig-grid">
@@ -1865,8 +1872,12 @@ function renderBlankDltTransfer(breakBeforePage1 = false, formData = null) {
 function renderSheet() {
   const sheet = document.getElementById('print-sheet');
   const isBlankMulti = ['BLANK_SALE_CONTRACT', 'BLANK_DLT_TRANSFER', 'BLANK_BOTH_FORMS'].includes(docType);
+  const execSection = (params.get('section') || 'aging').toLowerCase();
+  const isLandscape =
+    docType === 'EXEC_REPORT' && ['aging', 'unit_profit', 'overdue_docs'].includes(execSection);
   if (sheet.classList) {
     sheet.classList.toggle('multi-page-host', isBlankMulti);
+    sheet.classList.toggle('landscape-sheet', isLandscape);
   }
   switch (docType) {
     case 'APPRAISAL':
@@ -1905,8 +1916,23 @@ function renderSheet() {
     case 'PART_REQUISITION':
       sheet.innerHTML = renderPartRequisition(currentData);
       break;
+    case 'JOURNAL_ENTRY':
+      sheet.innerHTML = renderJournalEntryPrint(currentData, { headerBlock, signatureBlock });
+      break;
+    case 'PNL':
+      sheet.innerHTML = renderPnlPrint(currentData, { headerBlock, signatureBlock });
+      break;
+    case 'BALANCE_SHEET':
+      sheet.innerHTML = renderBalanceSheetPrint(currentData, { headerBlock, signatureBlock });
+      break;
+    case 'EXEC_REPORT':
+      sheet.innerHTML = renderExecutiveReportPrint(currentData, execSection, { headerBlock, signatureBlock });
+      break;
     case 'BLANK_SALE_CONTRACT':
-      sheet.innerHTML = renderBlankSaleContract(false, transferFormData);
+      sheet.innerHTML = contractTwoCopies
+        ? renderBlankSaleContract(false, transferFormData, 'ผู้ซื้อ') +
+          renderBlankSaleContract(true, transferFormData, 'ผู้ขาย')
+        : renderBlankSaleContract(false, transferFormData);
       break;
     case 'BLANK_DLT_TRANSFER':
       sheet.innerHTML = renderBlankDltTransfer(false, transferFormData);
@@ -1954,8 +1980,20 @@ async function init() {
         const chkOpen = document.getElementById('chk-open-transfer-mode');
         const lblOpen = document.getElementById('lbl-open-transfer-mode');
         if (toggleWrap) toggleWrap.style.display = 'inline-flex';
+        const lblTwo = document.getElementById('lbl-contract-two-copies');
+        const chkTwo = document.getElementById('chk-contract-two-copies');
         if (lblOpen) {
           lblOpen.style.display = docType === 'BLANK_SALE_CONTRACT' ? 'none' : 'inline-block';
+        }
+        if (lblTwo) {
+          lblTwo.style.display = docType === 'BLANK_SALE_CONTRACT' ? 'inline-block' : 'none';
+        }
+        if (chkTwo) {
+          chkTwo.checked = contractTwoCopies;
+          chkTwo.onchange = () => {
+            contractTwoCopies = chkTwo.checked;
+            renderSheet();
+          };
         }
         if (chkAuto) {
           chkAuto.checked = autoFillEnabled;
@@ -2024,6 +2062,58 @@ async function init() {
     return;
   }
 
+  if (['PNL', 'BALANCE_SHEET', 'EXEC_REPORT'].includes(docType)) {
+    try {
+      const settingsRes = await api.get('/api/settings');
+      shop = settingsRes.data.shopProfile || {};
+      if (docType === 'PNL') {
+        const repRes = await api.get('/api/ledger/reports/pnl', {
+          dateFrom: params.get('dateFrom') || '',
+          dateTo: params.get('dateTo') || '',
+        });
+        currentData = repRes.data;
+        document.title = `งบกำไรขาดทุน_${currentData.period?.dateFrom || ''}_${currentData.period?.dateTo || ''} — พิมพ์ A4 BW MOTOR`;
+        document.getElementById('toolbar-title').textContent = `งบกำไรขาดทุน (P&L) — ${fmtDate(currentData.period?.dateFrom)} ถึง ${fmtDate(currentData.period?.dateTo)}`;
+      } else if (docType === 'BALANCE_SHEET') {
+        const repRes = await api.get('/api/ledger/reports/balance-sheet', {
+          asOf: params.get('asOf') || '',
+        });
+        currentData = repRes.data;
+        document.title = `งบดุลย่อ_${currentData.asOf || ''} — พิมพ์ A4 BW MOTOR`;
+        document.getElementById('toolbar-title').textContent = `งบดุลย่อ / สถานะการเงิน — ณ ${fmtDate(currentData.asOf)}`;
+      } else {
+        const section = (params.get('section') || 'aging').toLowerCase();
+        const repRes = await api.get('/api/ledger/reports/executive', {
+          search: params.get('search') || '',
+          statusFilter: params.get('statusFilter') || 'ALL',
+          condition: params.get('condition') || '',
+          saleType: params.get('saleType') || '',
+          dateFrom: params.get('dateFrom') || '',
+          dateTo: params.get('dateTo') || '',
+        });
+        currentData = repRes.data;
+        const secLabels = {
+          aging: 'รายงานรถค้างสต็อก & เงินจม',
+          unit_profit: 'รายงานกำไรสุทธิรายคัน',
+          finance_ar: 'รายงานไฟแนนซ์ค้างรับ',
+          overdue_docs: 'รายงานทะเบียน / โอนเล่มเขียวเกินนัด',
+          cash_drawings: 'สรุปกระแสเงินสดและเงินถอนเจ้าของ',
+        };
+        const label = secLabels[section] || 'รายงานบริหาร';
+        document.title = `${label}_${currentData.asOf || ''} — พิมพ์ A4 BW MOTOR`;
+        document.getElementById('toolbar-title').textContent = `${label} — ณ ${fmtDate(currentData.asOf)}`;
+      }
+      renderSheet();
+    } catch (err) {
+      document.getElementById('print-sheet').innerHTML = `
+        <div style="padding:40px; text-align:center; color:#be123c;">
+          <strong>ไม่สามารถโหลดรายงานได้</strong><br/>${escapeHtml(err.message)}
+        </div>
+      `;
+    }
+    return;
+  }
+
   if (['TAX_INVOICE', 'CREDIT_NOTE'].includes(docType)) {
     const wrap = document.getElementById('copy-toggle-wrap');
     wrap.style.display = 'inline-block';
@@ -2047,6 +2137,7 @@ async function init() {
     ACCOUNTING_DOC: `/api/accounting/${docId}`,
     SERVICE_JOB: `/api/service-jobs/${docId}`,
     PART_REQUISITION: `/api/part-requisitions/${docId}`,
+    JOURNAL_ENTRY: `/api/ledger/entries/${docId}`,
   };
 
   if (!endpointMap[docType] || !docId) {
@@ -2062,9 +2153,9 @@ async function init() {
     ]);
     shop = settingsRes.data.shopProfile || {};
     currentData = docRes.data;
-    document.title = `${currentData.docNo || currentData.jobNo || currentData.reqNo || docType} — พิมพ์ A4 BW MOTOR`;
+    document.title = `${currentData.docNo || currentData.entryNo || currentData.jobNo || currentData.reqNo || docType} — พิมพ์ A4 BW MOTOR`;
     document.getElementById('toolbar-title').textContent = `เอกสารพิมพ์ A4: ${
-      currentData.docNo || currentData.jobNo || currentData.reqNo || ''
+      currentData.docNo || currentData.entryNo || currentData.jobNo || currentData.reqNo || ''
     }`;
     renderSheet();
   } catch (err) {

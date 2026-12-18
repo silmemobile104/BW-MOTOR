@@ -70,8 +70,9 @@ async function refreshDealCostingSnapshot(deal, vehicleDoc = null) {
   const issuedQtyByProduct = new Map();
   if (deal._id && (deal.bundledAccessories || []).length > 0) {
     const accPreps = await VehiclePrep.find({
-      salesDealId: deal._id,
+      vehicleId: vehicle?._id || deal.vehicleId,
       prepType: 'ACCESSORY_INSTALL',
+      $or: [{ salesDealId: deal._id }, { salesDealId: null }, { salesDealId: { $exists: false } }],
     })
       .select('issuedParts')
       .lean();

@@ -10,14 +10,16 @@ import {
 import { toast, openModal, bindLiveSearch, refreshIcons } from '../utils/ui.js';
 import { readThaiIdCard } from '../utils/smartcard.js';
 
-export async function renderMasters(container, { user, allowedMenus = [] }) {
+export async function renderMasters(container, { user, allowedMenus = [], routeParams = {} }) {
   const isMgmt = user.role === 'MANAGEMENT';
   const canViewSuppliers = ['MANAGEMENT', 'PURCHASING', 'INVENTORY', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('masters') || allowedMenus.includes('purchasing');
   const canEditModels = ['MANAGEMENT', 'PURCHASING'].includes(user.role) || allowedMenus.includes('masters');
   const canEditFinances = ['MANAGEMENT', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('accounting');
   const canEditSuppliers = ['MANAGEMENT', 'PURCHASING', 'ACCOUNTING'].includes(user.role) || allowedMenus.includes('masters');
   const canEditServices = ['MANAGEMENT', 'ACCOUNTING', 'PURCHASING'].includes(user.role);
-  let tab = user.role === 'PURCHASING' ? 'suppliers' : 'models';
+  const validTabs = ['models', 'services', 'finances', 'settings', ...(canViewSuppliers ? ['suppliers'] : [])];
+  const reqTab = routeParams.initialTab;
+  let tab = validTabs.includes(reqTab) ? reqTab : user.role === 'PURCHASING' ? 'suppliers' : 'models';
   const modelFilter = { brand: '', search: '' };
   const supplierFilter = { category: '', search: '' };
   const serviceFilter = { category: '', search: '' };
@@ -102,58 +104,385 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
 
   function openFinanceModal(f = null) {
     const isEdit = Boolean(f);
-    const firstNew = (f?.rateTables || []).find((r) => r.condition === 'NEW');
-    const firstUsed = (f?.rateTables || []).find((r) => r.condition === 'USED');
+    const QUICK_TERMS = [12, 18, 24, 30, 36, 48, 60, 72];
+    const DEFAULT_NEW_RATES = [
+      { termMonths: 12, flatRateMonthly: 1.19, fee: 1200 },
+      { termMonths: 24, flatRateMonthly: 1.19, fee: 1200 },
+      { termMonths: 36, flatRateMonthly: 1.25, fee: 1200 },
+      { termMonths: 48, flatRateMonthly: 1.29, fee: 1200 },
+    ];
+    const DEFAULT_USED_RATES = [
+      { termMonths: 12, flatRateMonthly: 1.55, fee: 1500 },
+      { termMonths: 24, flatRateMonthly: 1.55, fee: 1500 },
+      { termMonths: 36, flatRateMonthly: 1.65, fee: 1500 },
+    ];
+
+    const rateState = {
+      NEW: isEdit
+        ? (f.rateTables || [])
+            .filter((r) => r.condition === 'NEW')
+            .map((r) => ({
+              termMonths: Number(r.termMonths),
+              flatRateMonthly: Number(r.flatRateMonthly ?? 0),
+              fee: Number(r.fee ?? 0),
+            }))
+            .sort((a, b) => a.termMonths - b.termMonths)
+        : DEFAULT_NEW_RATES.map((r) => ({ ...r })),
+      USED: isEdit
+        ? (f.rateTables || [])
+            .filter((r) => r.condition === 'USED')
+            .map((r) => ({
+              termMonths: Number(r.termMonths),
+              flatRateMonthly: Number(r.flatRateMonthly ?? 0),
+              fee: Number(r.fee ?? 0),
+            }))
+            .sort((a, b) => a.termMonths - b.termMonths)
+        : DEFAULT_USED_RATES.map((r) => ({ ...r })),
+    };
+
     openModal({
-      title: isEdit ? `แก้ไขข้อมูลไฟแนนซ์ — ${f.name}` : 'เพิ่มบริษัทไฟแนนซ์ภายนอก',
-      size: 'md',
+      title: isEdit ? `แก้ไขข้อมูลและตารางดอกเบี้ย — ${f.name}` : 'เพิ่มบริษัทไฟแนนซ์ & กำหนดตารางดอกเบี้ย',
+      subtitle: 'ปรับจำนวนงวด (1–120 เดือน), ดอกเบี้ยแต่ละงวด และค่าธรรมเนียมแยกอิสระทั้งรถมือ 1 และรถมือ 2',
+      size: 'xl',
       bodyHtml: `
-        <form id="f-form" class="space-y-3 text-sm">
-          <div><label class="form-label">ชื่อบริษัทไฟแนนซ์ *</label><input name="name" required value="${escapeHtml(f?.name || '')}" class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="form-label">ข้อมูลติดต่อ</label><input name="contactInfo" value="${escapeHtml(f?.contactInfo || '')}" class="input-field" /></div>
-            <div><label class="form-label">เลขผู้เสียภาษี</label><input name="taxId" value="${escapeHtml(f?.taxId || '')}" class="input-field tabular-nums" /></div>
+        <form id="f-form" class="space-y-5 text-sm">
+          <!-- Company Profile -->
+          <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="font-display text-sm font-semibold text-slate-900">1. ข้อมูลบริษัทไฟแนนซ์</h4>
+              ${
+                isEdit
+                  ? `<label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <span class="bw-switch">
+                        <input type="checkbox" name="isActive" ${f.isActive !== false ? 'checked' : ''} />
+                        <span class="bw-switch-track"></span>
+                      </span>
+                      เปิดใช้งานในหน้างานขาย
+                    </label>`
+                  : ''
+              }
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="form-label">ชื่อบริษัทไฟแนนซ์ *</label><input name="name" required value="${escapeHtml(f?.name || '')}" class="input-field" placeholder="เช่น กรุงศรี ออโต้, ที ลีสซิ่ง" /></div>
+              <div><label class="form-label">ข้อมูลติดต่อ / เบอร์โทร</label><input name="contactInfo" value="${escapeHtml(f?.contactInfo || '')}" class="input-field" placeholder="ชื่อมาร์เก็ตติ้ง / เบอร์โทร" /></div>
+              <div><label class="form-label">เลขผู้เสียภาษี</label><input name="taxId" value="${escapeHtml(f?.taxId || '')}" class="input-field tabular-nums" /></div>
+              <div class="sm:col-span-3"><label class="form-label">ที่อยู่</label><input name="address" value="${escapeHtml(f?.address || '')}" class="input-field" /></div>
+            </div>
           </div>
-          <div><label class="form-label">ที่อยู่</label><input name="address" value="${escapeHtml(f?.address || '')}" class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="form-label">ดอกเบี้ยมาตรฐาน มือ 1 (%/ด.)</label><input type="number" step="0.01" name="rateNew" value="${firstNew?.flatRateMonthly ?? 1.19}" class="input-field tabular-nums" /></div>
-            <div><label class="form-label">ดอกเบี้ยมาตรฐาน มือ 2 (%/ด.)</label><input type="number" step="0.01" name="rateUsed" value="${firstUsed?.flatRateMonthly ?? 1.55}" class="input-field tabular-nums" /></div>
+
+          <!-- Free-Form Rate Tables (NEW & USED side-by-side) -->
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 class="font-display text-sm font-semibold text-slate-900">2. ตารางจำนวนงวด ดอกเบี้ย และค่าธรรมเนียม (ปรับอิสระทุกช่อง)</h4>
+                <p class="text-xs text-slate-500">เพิ่ม/ลบจำนวนงวดใดก็ได้ (1–120 เดือน) และตั้งดอกเบี้ย + ค่าธรรมเนียมแยกกันในแต่ละงวด — มีผลทันทีในหน้าคำนวณผ่อนและเปิดใบจอง</p>
+              </div>
+            </div>
+            <div id="fin-rate-editor" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></div>
+            <div id="fin-rate-error" class="hidden text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium"></div>
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="form-label">ค่าธรรมเนียมสัญญา มือ 1 (บาท)</label><input type="number" name="feeNew" value="${firstNew?.fee ?? 1200}" class="input-field tabular-nums" /></div>
-            <div><label class="form-label">ค่าธรรมเนียมสัญญา มือ 2 (บาท)</label><input type="number" name="feeUsed" value="${firstUsed?.fee ?? 1500}" class="input-field tabular-nums" /></div>
-          </div>
-          ${
-            isEdit
-              ? `<label class="flex items-center gap-2 text-xs text-slate-600 pt-1"><input type="checkbox" name="overwriteRates" /> อัปเดตตารางดอกเบี้ยทุกงวดด้วยอัตราด้านบน (หากไม่ติ๊กจะคงตารางดอกเบี้ยเดิมไว้)</label>`
-              : ''
-          }
         </form>
       `,
-      footerHtml: `<button type="button" data-close-modal class="btn-secondary">ยกเลิก</button><button type="submit" form="f-form" class="btn-primary">บันทึก</button>`,
+      footerHtml: `
+        <button type="button" data-close-modal class="btn-secondary">ยกเลิก</button>
+        <button type="submit" form="f-form" class="btn-primary">
+          <i data-lucide="save" class="w-4 h-4"></i> บันทึกข้อมูล &amp; ตารางดอกเบี้ย
+        </button>
+      `,
       onMount(ov, close) {
+        const editorHost = ov.querySelector('#fin-rate-editor');
+        const errBox = ov.querySelector('#fin-rate-error');
+
+        function findDuplicateTerms(list) {
+          const counts = new Map();
+          for (const r of list) {
+            const t = Number(r.termMonths);
+            if (Number.isInteger(t) && t > 0) {
+              counts.set(t, (counts.get(t) || 0) + 1);
+            }
+          }
+          return new Set(Array.from(counts.entries()).filter(([, c]) => c > 1).map(([t]) => t));
+        }
+
+        function renderConditionSection(cond) {
+          const isNew = cond === 'NEW';
+          const list = rateState[cond];
+          const dups = findDuplicateTerms(list);
+          const existingSet = new Set(list.map((r) => Number(r.termMonths)));
+          const accentBadge = isNew
+            ? 'bg-blue-50 text-[#1D4ED8] border-blue-200'
+            : 'bg-amber-50 text-amber-800 border-amber-200';
+          const headerBorder = isNew ? 'border-t-2 border-t-[#1D4ED8]' : 'border-t-2 border-t-amber-500';
+
+          return `
+            <div class="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col ${headerBorder}">
+              <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${accentBadge}">
+                      ${isNew ? 'รถมือ 1 (NEW)' : 'รถมือ 2 (USED)'}
+                    </span>
+                    <span class="text-xs text-slate-500 tabular-nums">${list.length} งวด</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    ${
+                      !isNew
+                        ? `<button type="button" data-copy-new-to-used title="คัดลอกจำนวนงวดและค่าธรรมเนียมจากรถมือ 1 มาที่มือ 2"
+                            class="btn-ghost btn-sm text-xs px-2 py-1">คัดลอกจากมือ 1</button>`
+                        : ''
+                    }
+                    <button type="button" data-sort-cond="${cond}" title="เรียงจำนวนงวดจากน้อยไปมาก"
+                      class="btn-ghost btn-sm text-xs px-2 py-1">เรียงงวด</button>
+                    <button type="button" data-add-custom="${cond}" class="btn-secondary btn-sm text-xs">
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i> เพิ่มงวด
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Quick-add term pills -->
+                <div class="flex flex-wrap items-center gap-1">
+                  <span class="text-[11px] text-slate-400 mr-1">เพิ่มด่วน:</span>
+                  ${QUICK_TERMS.map((t) => {
+                    const added = existingSet.has(t);
+                    return `
+                      <button type="button" data-quick-term="${cond}:${t}" ${added ? 'disabled' : ''}
+                        class="px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border transition ${
+                          added
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-default'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-[#1D4ED8] hover:text-[#1D4ED8] hover:bg-blue-50/50 cursor-pointer'
+                        }">
+                        ${added ? `✓ ${t}` : `+${t}`}
+                      </button>`;
+                  }).join('')}
+                </div>
+
+                <!-- Quick bulk-apply fee/rate bar -->
+                ${
+                  list.length > 1
+                    ? `<div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 text-[11px]">
+                        <span class="text-slate-500">ตั้งค่าธรรมเนียมทุกงวด:</span>
+                        <input type="number" min="0" step="1" data-bulk-fee-input="${cond}" data-ignore-dirty placeholder="เช่น 1200" class="w-24 px-2 py-1 rounded border border-slate-300 bg-white text-xs tabular-nums" />
+                        <button type="button" data-bulk-fee-apply="${cond}" class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold">ใช้กับทุกงวด</button>
+                      </div>`
+                    : ''
+                }
+              </div>
+
+              <div class="p-3 flex-1">
+                ${
+                  list.length
+                    ? `<table class="w-full text-xs">
+                        <thead>
+                          <tr class="text-slate-500 border-b border-slate-200">
+                            <th class="text-left pb-2 font-semibold w-24">จำนวนงวด (ด.)</th>
+                            <th class="text-right pb-2 font-semibold">ดอกเบี้ย (%/ด.)</th>
+                            <th class="text-right pb-2 font-semibold">ค่าธรรมเนียม (฿)</th>
+                            <th class="w-9 pb-2"></th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                          ${list
+                            .map((row, idx) => {
+                              const isDup = dups.has(Number(row.termMonths));
+                              return `
+                              <tr class="${isDup ? 'bg-rose-50/60' : ''}">
+                                <td class="py-1.5 pr-1.5">
+                                  <input type="number" min="1" max="120" step="1" required
+                                    data-rt="${cond}:${idx}:termMonths"
+                                    value="${row.termMonths === '' ? '' : row.termMonths}"
+                                    class="input-field py-1.5 px-2 text-xs font-semibold tabular-nums ${isDup ? 'input-error' : ''}"
+                                    placeholder="เช่น 36" />
+                                </td>
+                                <td class="py-1.5 px-1.5">
+                                  <input type="number" min="0" step="0.01" required
+                                    data-rt="${cond}:${idx}:flatRateMonthly"
+                                    value="${row.flatRateMonthly === '' ? '' : row.flatRateMonthly}"
+                                    class="input-field py-1.5 px-2 text-xs text-right tabular-nums"
+                                    placeholder="1.25" />
+                                </td>
+                                <td class="py-1.5 px-1.5">
+                                  <input type="number" min="0" step="1" required
+                                    data-rt="${cond}:${idx}:fee"
+                                    value="${row.fee === '' ? '' : row.fee}"
+                                    class="input-field py-1.5 px-2 text-xs text-right tabular-nums"
+                                    placeholder="1200" />
+                                </td>
+                                <td class="py-1.5 pl-1 text-right">
+                                  <button type="button" data-del-rt="${cond}:${idx}" title="ลบงวดนี้"
+                                    class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition">
+                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                  </button>
+                                </td>
+                              </tr>`;
+                            })
+                            .join('')}
+                        </tbody>
+                      </table>`
+                    : `<div class="py-8 text-center text-xs text-slate-400">
+                        ยังไม่มีตารางงวดสำหรับ${isNew ? 'รถมือ 1' : 'รถมือ 2'}<br/>
+                        กดปุ่ม <strong>+12 / +24 / +36</strong> หรือ <strong>+ เพิ่มงวด</strong> ด้านบนได้เลย
+                      </div>`
+                }
+                ${
+                  dups.size
+                    ? `<div class="mt-2 text-[11px] text-rose-600 font-medium">พบจำนวนงวดซ้ำกัน: ${Array.from(dups).join(', ')} งวด กรุณาแก้ไขให้ไม่ซ้ำ</div>`
+                    : ''
+                }
+              </div>
+            </div>
+          `;
+        }
+
+        function renderEditor() {
+          editorHost.innerHTML = renderConditionSection('NEW') + renderConditionSection('USED');
+          errBox.classList.add('hidden');
+
+          editorHost.querySelectorAll('[data-rt]').forEach((inp) => {
+            inp.addEventListener('input', () => {
+              const [cond, idxStr, field] = inp.dataset.rt.split(':');
+              const idx = Number(idxStr);
+              if (!rateState[cond]?.[idx]) return;
+              rateState[cond][idx][field] = inp.value === '' ? '' : Number(inp.value);
+              if (field === 'termMonths') {
+                // Re-check duplicates live without losing focus
+                const dups = findDuplicateTerms(rateState[cond]);
+                editorHost.querySelectorAll(`[data-rt^="${cond}:"][data-rt$=":termMonths"]`).forEach((el) => {
+                  const i = Number(el.dataset.rt.split(':')[1]);
+                  el.classList.toggle('input-error', dups.has(Number(rateState[cond][i]?.termMonths)));
+                });
+              }
+            });
+          });
+
+          editorHost.querySelectorAll('[data-del-rt]').forEach((btn) => {
+            btn.onclick = () => {
+              const [cond, idxStr] = btn.dataset.delRt.split(':');
+              rateState[cond].splice(Number(idxStr), 1);
+              renderEditor();
+            };
+          });
+
+          editorHost.querySelectorAll('[data-quick-term]').forEach((btn) => {
+            btn.onclick = () => {
+              const [cond, termStr] = btn.dataset.quickTerm.split(':');
+              const term = Number(termStr);
+              const list = rateState[cond];
+              if (list.some((r) => Number(r.termMonths) === term)) return;
+              const ref = list[list.length - 1] || {
+                flatRateMonthly: cond === 'NEW' ? 1.19 : 1.55,
+                fee: cond === 'NEW' ? 1200 : 1500,
+              };
+              list.push({
+                termMonths: term,
+                flatRateMonthly: Number(ref.flatRateMonthly || 0),
+                fee: Number(ref.fee || 0),
+              });
+              list.sort((a, b) => Number(a.termMonths || 0) - Number(b.termMonths || 0));
+              renderEditor();
+            };
+          });
+
+          editorHost.querySelectorAll('[data-add-custom]').forEach((btn) => {
+            btn.onclick = () => {
+              const cond = btn.dataset.addCustom;
+              const list = rateState[cond];
+              const last = list[list.length - 1];
+              const nextTerm = last && Number(last.termMonths) > 0 ? Math.min(120, Number(last.termMonths) + 12) : 12;
+              list.push({
+                termMonths: list.some((r) => Number(r.termMonths) === nextTerm) ? '' : nextTerm,
+                flatRateMonthly: last ? Number(last.flatRateMonthly || 0) : cond === 'NEW' ? 1.19 : 1.55,
+                fee: last ? Number(last.fee || 0) : cond === 'NEW' ? 1200 : 1500,
+              });
+              renderEditor();
+              const inputs = editorHost.querySelectorAll(`[data-rt^="${cond}:"][data-rt$=":termMonths"]`);
+              inputs[inputs.length - 1]?.focus();
+            };
+          });
+
+          editorHost.querySelectorAll('[data-sort-cond]').forEach((btn) => {
+            btn.onclick = () => {
+              const cond = btn.dataset.sortCond;
+              rateState[cond].sort((a, b) => Number(a.termMonths || 999) - Number(b.termMonths || 999));
+              renderEditor();
+            };
+          });
+
+          editorHost.querySelectorAll('[data-bulk-fee-apply]').forEach((btn) => {
+            btn.onclick = () => {
+              const cond = btn.dataset.bulkFeeApply;
+              const valInp = editorHost.querySelector(`[data-bulk-fee-input="${cond}"]`);
+              if (!valInp || valInp.value === '') {
+                toast('กรุณากรอกค่าธรรมเนียมที่ต้องการก่อนกดใช้งาน', 'warning');
+                valInp?.focus();
+                return;
+              }
+              const feeVal = Math.max(0, Number(valInp.value));
+              rateState[cond].forEach((r) => { r.fee = feeVal; });
+              renderEditor();
+              toast(`ปรับค่าธรรมเนียมรถ${cond === 'NEW' ? 'มือ 1' : 'มือ 2'} ทุกงวดเป็น ฿${fmtInt(feeVal)} แล้ว`);
+            };
+          });
+
+          editorHost.querySelector('[data-copy-new-to-used]')?.addEventListener('click', () => {
+            if (!rateState.NEW.length) {
+              toast('ยังไม่มีรายการในตารางรถมือ 1 ให้คัดลอก', 'warning');
+              return;
+            }
+            rateState.USED = rateState.NEW.map((r) => ({ ...r }));
+            renderEditor();
+            toast('คัดลอกตารางจากรถมือ 1 มาที่รถมือ 2 เรียบร้อย — ปรับดอกเบี้ยและค่าธรรมเนียมต่อได้เลย');
+          });
+
+          refreshIcons();
+        }
+
+        renderEditor();
+
         ov.querySelector('#f-form').addEventListener('submit', async (e) => {
           e.preventDefault();
+          errBox.classList.add('hidden');
           const fd = new FormData(e.target);
-          const rN = Number(fd.get('rateNew') || 1.19);
-          const rU = Number(fd.get('rateUsed') || 1.55);
-          const fN = Number(fd.get('feeNew') || 1200);
-          const fU = Number(fd.get('feeUsed') || 1500);
-          const shouldUpdateRates = !isEdit || fd.get('overwriteRates') === 'on';
-          const rateTables = shouldUpdateRates
-            ? [
-                ...[12, 24, 36, 48].map((t) => ({ condition: 'NEW', termMonths: t, flatRateMonthly: rN, fee: fN })),
-                ...[12, 24, 36].map((t) => ({ condition: 'USED', termMonths: t, flatRateMonthly: rU, fee: fU })),
-              ]
-            : f.rateTables;
+
+          // Validate both NEW and USED rate tables
+          const combined = [];
+          for (const cond of ['NEW', 'USED']) {
+            const seen = new Set();
+            for (const row of rateState[cond]) {
+              const t = Number(row.termMonths);
+              const rate = Number(row.flatRateMonthly);
+              const fee = Number(row.fee);
+              if (!Number.isInteger(t) || t < 1 || t > 120) {
+                errBox.textContent = `จำนวนงวดในกลุ่มรถ${cond === 'NEW' ? 'มือ 1' : 'มือ 2'} ต้องเป็นจำนวนเต็มระหว่าง 1 ถึง 120 เดือน`;
+                errBox.classList.remove('hidden');
+                return;
+              }
+              if (seen.has(t)) {
+                errBox.textContent = `พบจำนวนงวดซ้ำกันในกลุ่มรถ${cond === 'NEW' ? 'มือ 1' : 'มือ 2'}: ${t} งวด กรุณาแก้ไขก่อนบันทึก`;
+                errBox.classList.remove('hidden');
+                renderEditor();
+                return;
+              }
+              if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(fee) || fee < 0) {
+                errBox.textContent = `ดอกเบี้ยและค่าธรรมเนียมของ ${t} งวด (${cond === 'NEW' ? 'มือ 1' : 'มือ 2'}) ต้องมากกว่าหรือเท่ากับ 0`;
+                errBox.classList.remove('hidden');
+                return;
+              }
+              seen.add(t);
+              combined.push({ condition: cond, termMonths: t, flatRateMonthly: rate, fee });
+            }
+          }
+
           try {
             const payload = {
-              name: fd.get('name'),
-              contactInfo: fd.get('contactInfo'),
-              taxId: fd.get('taxId'),
-              address: fd.get('address'),
-              rateTables,
+              name: String(fd.get('name') || '').trim(),
+              contactInfo: String(fd.get('contactInfo') || '').trim(),
+              taxId: String(fd.get('taxId') || '').trim(),
+              address: String(fd.get('address') || '').trim(),
+              rateTables: combined,
             };
+            if (isEdit) {
+              payload.isActive = ov.querySelector('[name="isActive"]')?.checked ?? true;
+            }
             const r = isEdit
               ? await api.put(`/api/finance-companies/${f._id}`, payload)
               : await api.post('/api/finance-companies', payload);
@@ -161,6 +490,8 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
             close();
             load();
           } catch (err) {
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
             toast(err.message, 'error');
           }
         });
@@ -314,11 +645,11 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
     container.innerHTML = `
       <div class="space-y-4">
         <div class="inline-flex flex-wrap rounded-xl bg-white border border-slate-200 p-1 gap-1">
-          <button type="button" data-mtab="models" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'models' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">รุ่นรถ</button>
-          <button type="button" data-mtab="services" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'services' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">รายการค่าบริการช่าง</button>
-          <button type="button" data-mtab="finances" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'finances' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ไฟแนนซ์ภายนอก</button>
-          ${canViewSuppliers ? `<button type="button" data-mtab="suppliers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'suppliers' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">คู่ค้า / ดีลเลอร์</button>` : ''}
-          <button type="button" data-mtab="settings" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'settings' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'}">ตั้งค่าร้าน &amp; Drive</button>
+          <button type="button" data-mtab="models" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'models' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'}">รุ่นรถ Honda/Yamaha</button>
+          <button type="button" data-mtab="services" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'services' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'}">แคตตาล็อกบริการ</button>
+          <button type="button" data-mtab="finances" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'finances' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'}">ไฟแนนซ์ &amp; ตารางดอกเบี้ย</button>
+          ${canViewSuppliers ? `<button type="button" data-mtab="suppliers" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'suppliers' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'}">คู่ค้า / ดีลเลอร์</button>` : ''}
+          <button type="button" data-mtab="settings" class="px-3.5 py-2 rounded-lg text-sm font-semibold ${tab === 'settings' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'}">ข้อมูลร้าน &amp; ผู้มีอำนาจลงนาม</button>
         </div>
         ${tabContentShell}
       </div>
@@ -419,33 +750,60 @@ export async function renderMasters(container, { user, allowedMenus = [] }) {
             ${canEditFinances ? `<button id="btn-add-fin" class="btn-primary btn-sm">+ เพิ่มบริษัทไฟแนนซ์ภายนอก</button>` : ''}
           </div>
           ${rows
-            .map(
-              (f) => `
-            <div class="card p-4 space-y-2">
+            .map((f) => {
+              const newRates = (f.rateTables || [])
+                .filter((r) => r.condition === 'NEW')
+                .sort((a, b) => a.termMonths - b.termMonths);
+              const usedRates = (f.rateTables || [])
+                .filter((r) => r.condition === 'USED')
+                .sort((a, b) => a.termMonths - b.termMonths);
+              const renderGroup = (label, toneCls, list) => `
+                <div class="space-y-1.5">
+                  <div class="text-[11px] font-bold ${toneCls}">${label} (${list.length} งวด)</div>
+                  ${
+                    list.length
+                      ? `<div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs tabular-nums">
+                          ${list
+                            .map(
+                              (rt) => `
+                            <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                              <div class="font-semibold text-slate-700">${fmtInt(rt.termMonths)} งวด</div>
+                              <div class="text-slate-900 font-bold text-sm mt-0.5">${Number(rt.flatRateMonthly).toFixed(2)}% <span class="text-[10px] font-normal text-slate-500">/ด.</span></div>
+                              <div class="text-[11px] text-slate-500 mt-0.5">ค่าธรรมเนียม ฿${fmtInt(rt.fee)}</div>
+                            </div>`
+                            )
+                            .join('')}
+                        </div>`
+                      : `<div class="text-xs text-slate-400 italic">ยังไม่ได้กำหนดตารางดอกเบี้ย</div>`
+                  }
+                </div>
+              `;
+              return `
+            <div class="card p-4 space-y-3 ${f.isActive === false ? 'opacity-65' : ''}">
               <div class="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <div class="font-display font-semibold text-slate-900">${escapeHtml(f.name)}</div>
-                  <div class="text-xs text-slate-500">${escapeHtml(f.contactInfo)} • เลขผู้เสียภาษี: ${escapeHtml(f.taxId || '-')}</div>
+                  <div class="flex items-center gap-2">
+                    <span class="font-display font-semibold text-slate-900">${escapeHtml(f.name)}</span>
+                    ${f.isActive === false ? statusBadge('CANCELLED', 'ปิดใช้งาน') : ''}
+                  </div>
+                  <div class="text-xs text-slate-500">${escapeHtml(f.contactInfo || '-')} • เลขผู้เสียภาษี: ${escapeHtml(f.taxId || '-')}</div>
                   ${f.address ? `<div class="text-xs text-slate-400 mt-0.5">${escapeHtml(f.address)}</div>` : ''}
                 </div>
-                ${canEditFinances ? `<button type="button" data-edit-fin="${f._id}" class="btn-secondary btn-sm">แก้ไข</button>` : ''}
+                ${
+                  canEditFinances
+                    ? `<button type="button" data-edit-fin="${f._id}" class="btn-secondary btn-sm">
+                        <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i> ปรับตารางดอกเบี้ย / แก้ไข
+                      </button>`
+                    : ''
+                }
               </div>
-              <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2 text-xs tabular-nums pt-2">
-                ${(f.rateTables || [])
-                  .map(
-                    (rt) => `
-                  <div class="p-2 rounded bg-slate-50 border border-slate-200">
-                    <div class="font-semibold ${rt.condition === 'NEW' ? 'text-blue-700' : 'text-amber-700'}">${rt.condition === 'NEW' ? 'มือ 1' : 'มือ 2'} • ${rt.termMonths} งวด</div>
-                    <div class="text-slate-900 font-bold">${rt.flatRateMonthly}% / ด.</div>
-                    <div class="text-[10px] text-slate-400">ค่าธรรมเนียม ฿${rt.fee}</div>
-                  </div>
-                `
-                  )
-                  .join('')}
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                ${renderGroup('รถมือ 1 (NEW)', 'text-[#1D4ED8]', newRates)}
+                ${renderGroup('รถมือ 2 (USED)', 'text-amber-700', usedRates)}
               </div>
             </div>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
       `;

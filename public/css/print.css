@@ -657,6 +657,18 @@ table.print-table thead th {
   margin-top: 26px;
 }
 
+@page landscape-a4 {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+.a4-sheet.landscape-sheet {
+  width: 297mm;
+  min-height: 210mm;
+  padding: 9mm;
+  page: landscape-a4;
+}
+
 @media print {
   body {
     background: #ffffff;

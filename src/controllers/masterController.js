@@ -241,7 +241,7 @@ async function listBikeModels(req, res, next) {
     const filter = {};
     if (brand) filter.brand = brand;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [{ modelName: rx }, { subModel: rx }, { modelCode: rx }];
     }
     const items = await BikeModel.find(filter).sort({ brand: 1, cc: 1, modelName: 1, standardPrice: 1 }).lean();
@@ -302,6 +302,62 @@ async function updateBikeModel(req, res, next) {
 }
 
 // --- FINANCE COMPANIES ---
+function normalizeFinancePayload(body = {}) {
+  const payload = {};
+  if (body.name !== undefined) payload.name = String(body.name || '').trim();
+  if (body.contactInfo !== undefined) payload.contactInfo = String(body.contactInfo || '').trim();
+  if (body.taxId !== undefined) payload.taxId = String(body.taxId || '').trim();
+  if (body.address !== undefined) payload.address = String(body.address || '').trim();
+  if (body.isActive !== undefined) payload.isActive = Boolean(body.isActive);
+
+  if (body.rateTables !== undefined) {
+    if (!Array.isArray(body.rateTables)) {
+      throw createError(400, 'รูปแบบตารางดอกเบี้ยไม่ถูกต้อง');
+    }
+    const seen = new Set();
+    const cleaned = [];
+    for (const raw of body.rateTables) {
+      const condition = String(raw?.condition || '').toUpperCase();
+      if (!['NEW', 'USED'].includes(condition)) {
+        throw createError(400, 'ประเภทสภาพรถในตารางดอกเบี้ยต้องเป็น มือ 1 (NEW) หรือ มือ 2 (USED)');
+      }
+      const termMonths = Number(raw?.termMonths);
+      if (!Number.isInteger(termMonths) || termMonths < 1 || termMonths > 120) {
+        throw createError(400, 'จำนวนงวดต้องเป็นจำนวนเต็มระหว่าง 1 ถึง 120 เดือน');
+      }
+      const flatRateMonthly = Number(raw?.flatRateMonthly);
+      if (!Number.isFinite(flatRateMonthly) || flatRateMonthly < 0) {
+        throw createError(400, `อัตราดอกเบี้ยของ ${termMonths} งวดต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป`);
+      }
+      const fee = Number(raw?.fee ?? 0);
+      if (!Number.isFinite(fee) || fee < 0) {
+        throw createError(400, `ค่าธรรมเนียมของ ${termMonths} งวดต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป`);
+      }
+      const key = `${condition}:${termMonths}`;
+      if (seen.has(key)) {
+        throw createError(
+          400,
+          `พบจำนวนงวดซ้ำกันในกลุ่มรถ${condition === 'NEW' ? 'มือ 1' : 'มือ 2'}: ${termMonths} งวด`
+        );
+      }
+      seen.add(key);
+      cleaned.push({
+        condition,
+        termMonths,
+        flatRateMonthly: Math.round(flatRateMonthly * 10000) / 10000,
+        fee: Math.round(fee * 100) / 100,
+      });
+    }
+    cleaned.sort((a, b) => {
+      if (a.condition !== b.condition) return a.condition === 'NEW' ? -1 : 1;
+      return a.termMonths - b.termMonths;
+    });
+    payload.rateTables = cleaned;
+  }
+
+  return payload;
+}
+
 async function listFinanceCompanies(req, res, next) {
   try {
     const items = await FinanceCompany.find().sort({ name: 1 }).lean();
@@ -313,7 +369,8 @@ async function listFinanceCompanies(req, res, next) {
 
 async function createFinanceCompany(req, res, next) {
   try {
-    const company = await FinanceCompany.create(req.body);
+    const payload = normalizeFinancePayload(req.body);
+    const company = await FinanceCompany.create(payload);
     await logAudit({
       user: req.user,
       action: 'CREATE_FINANCE_COMPANY',
@@ -329,19 +386,22 @@ async function createFinanceCompany(req, res, next) {
 
 async function updateFinanceCompany(req, res, next) {
   try {
-    const company = await FinanceCompany.findByIdAndUpdate(req.params.id, req.body, {
+    const before = await FinanceCompany.findById(req.params.id).lean();
+    if (!before) throw createError(404, 'ไม่พบข้อมูลบริษัทไฟแนนซ์');
+    const payload = normalizeFinancePayload(req.body);
+    const company = await FinanceCompany.findByIdAndUpdate(req.params.id, payload, {
       new: true,
       runValidators: true,
     });
-    if (!company) throw createError(404, 'ไม่พบข้อมูลบริษัทไฟแนนซ์');
     await logAudit({
       user: req.user,
       action: 'UPDATE_FINANCE_COMPANY',
       entity: 'FinanceCompany',
       entityId: company._id,
+      before,
       after: company.toObject(),
     });
-    res.json({ success: true, message: 'อัปเดตข้อมูลไฟแนนซ์สำเร็จ', data: company });
+    res.json({ success: true, message: 'อัปเดตข้อมูลและตารางดอกเบี้ยไฟแนนซ์สำเร็จ', data: company });
   } catch (err) {
     next(err);
   }
@@ -436,7 +496,7 @@ async function listSuppliers(req, res, next) {
     const filter = {};
     if (category) filter.category = category;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [{ name: rx }, { phone: rx }, { taxId: rx }, { contactPerson: rx }];
     }
     const items = await Supplier.find(filter).sort({ name: 1 }).lean();

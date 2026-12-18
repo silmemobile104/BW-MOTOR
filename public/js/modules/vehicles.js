@@ -9,6 +9,8 @@ import {
   DOC_TYPE_LABELS,
 } from '../utils/format.js';
 import { toast, openModal, renderPhotoGallery, renderPagination, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { renderEmptyState, renderSkeletonRows } from '../components/uiKit.js';
+import { renderStatusPills, renderActionMenu, onActionMenu, renderVehicleLink } from '../components/tableKit.js';
 
 const REG_LABELS = {
   PENDING_DOC: 'รอชุดจดทะเบียน',
@@ -26,44 +28,64 @@ const GREENBOOK_LABELS = {
   HANDED_TO_CUSTOMER: 'ส่งมอบให้ลูกค้าแล้ว',
 };
 
-export async function renderVehicles(container, { user, canSeeCosts }) {
-  let state = { search: '', brand: '', condition: '', status: '', agingOnly: false, page: 1, limit: 20 };
+export async function renderVehicles(container, { user, canSeeCosts, routeParams = {} }) {
+  let state = {
+    search: routeParams.search || '',
+    brand: '',
+    condition: '',
+    status: routeParams.status || '',
+    agingOnly: false,
+    viewMode: 'table', // 'table' | 'card'
+    page: 1,
+    limit: 20,
+  };
   const canEditDocs = ['MANAGEMENT', 'INVENTORY', 'SALES', 'ACCOUNTING'].includes(user.role);
   const canEditPrice = ['MANAGEMENT', 'PURCHASING', 'ACCOUNTING'].includes(user.role);
   const canUploadPhoto = ['MANAGEMENT', 'INSPECTION', 'INVENTORY', 'PURCHASING'].includes(user.role);
   let reqSeq = 0;
 
+  const STATUS_PILLS = [
+    { value: '', label: 'ทั้งหมด' },
+    { value: 'READY_FOR_SALE', label: 'พร้อมขาย' },
+    { value: 'IN_PREP', label: 'กำลังเตรียมรถ' },
+    { value: 'RESERVED', label: 'ติดจอง' },
+    { value: 'FINANCE_PENDING', label: 'รอไฟแนนซ์' },
+    { value: 'READY_FOR_DELIVERY', label: 'พร้อมส่งมอบ' },
+    { value: 'DELIVERED', label: 'ส่งมอบแล้ว' },
+    { value: '__AGING__', label: 'ค้างสต็อก' },
+  ];
+
   container.innerHTML = `
     <div class="space-y-4">
-      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <input id="veh-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหา VIN, เลขเครื่อง, ทะเบียน, รุ่นรถ..." class="input-field w-64" />
-          <select id="veh-brand" class="input-field w-32">
-            <option value="">ทุกยี่ห้อ</option>
-            <option value="HONDA">Honda</option>
-            <option value="YAMAHA">Yamaha</option>
-          </select>
-          <select id="veh-cond" class="input-field w-28">
-            <option value="">มือ 1 &amp; 2</option>
-            <option value="NEW">มือ 1</option>
-            <option value="USED">มือ 2</option>
-          </select>
-          <select id="veh-status" class="input-field w-44">
-            <option value="">ทุกสถานะ</option>
-            <option value="IN_PREP">กำลังเตรียมรถ/ปรับสภาพ</option>
-            <option value="READY_FOR_SALE">พร้อมขาย</option>
-            <option value="RESERVED">ติดจอง</option>
-            <option value="FINANCE_PENDING">รอผลไฟแนนซ์</option>
-            <option value="FINANCE_APPROVED">อนุมัติไฟแนนซ์แล้ว</option>
-            <option value="READY_FOR_DELIVERY">พร้อมส่งมอบ</option>
-            <option value="DELIVERED">ส่งมอบแล้ว</option>
-          </select>
-          <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 px-2.5 py-2 rounded-lg border border-rose-200 cursor-pointer">
-            <input type="checkbox" id="veh-aging" class="rounded border-rose-300" />
-            <span id="veh-aging-lbl">เฉพาะรถค้างสต็อก</span>
-          </label>
+      <div class="card p-4 space-y-3">
+        <div id="veh-status-pills"></div>
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="veh-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหา VIN, เลขเครื่อง, ทะเบียน, รุ่นรถ..." class="input-field w-64" />
+            <select id="veh-brand" class="input-field w-32">
+              <option value="">ทุกยี่ห้อ</option>
+              <option value="HONDA">Honda</option>
+              <option value="YAMAHA">Yamaha</option>
+            </select>
+            <select id="veh-cond" class="input-field w-28">
+              <option value="">มือ 1 &amp; 2</option>
+              <option value="NEW">มือ 1</option>
+              <option value="USED">มือ 2</option>
+            </select>
+            <button type="button" id="veh-reset" class="btn-ghost btn-sm text-xs hidden">ล้างตัวกรอง</button>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="text-xs text-slate-500">ทั้งหมด <strong id="veh-total" class="text-slate-900 tabular-nums">0</strong> คัน</div>
+            <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button type="button" data-veh-view="table" title="มุมมองตาราง" class="px-2.5 py-1 rounded-md text-xs font-medium bg-white text-slate-900 shadow-sm inline-flex items-center gap-1">
+                <i data-lucide="list" class="w-3.5 h-3.5"></i>ตาราง
+              </button>
+              <button type="button" data-veh-view="card" title="มุมมองการ์ดโชว์รูม" class="px-2.5 py-1 rounded-md text-xs font-medium text-slate-500 hover:text-slate-800 inline-flex items-center gap-1">
+                <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>การ์ด
+              </button>
+            </div>
+          </div>
         </div>
-        <div class="text-xs text-slate-500">ทั้งหมด <strong id="veh-total" class="text-slate-900 tabular-nums">0</strong> คัน</div>
       </div>
       <div id="veh-results" class="card overflow-hidden"></div>
     </div>
@@ -71,80 +93,189 @@ export async function renderVehicles(container, { user, canSeeCosts }) {
 
   const resultsBox = container.querySelector('#veh-results');
 
+  function syncPills() {
+    const activeVal = state.agingOnly ? '__AGING__' : state.status;
+    container.querySelector('#veh-status-pills').innerHTML = renderStatusPills(STATUS_PILLS, activeVal, 'data-veh-pill');
+    container.querySelectorAll('[data-veh-pill]').forEach((b) => {
+      b.onclick = () => {
+        const val = b.dataset.vehPill;
+        if (val === '__AGING__') {
+          state.agingOnly = true;
+          state.status = '';
+        } else {
+          state.agingOnly = false;
+          state.status = val;
+        }
+        state.page = 1;
+        syncPills();
+        load();
+      };
+    });
+    const hasFilter = Boolean(state.search || state.brand || state.condition || state.status || state.agingOnly);
+    container.querySelector('#veh-reset')?.classList.toggle('hidden', !hasFilter);
+  }
+
+  function resetFilters() {
+    state.search = '';
+    state.brand = '';
+    state.condition = '';
+    state.status = '';
+    state.agingOnly = false;
+    state.page = 1;
+    container.querySelector('#veh-search').value = '';
+    container.querySelector('#veh-brand').value = '';
+    container.querySelector('#veh-cond').value = '';
+    syncPills();
+    load();
+  }
+
+  function renderAgingBadge(v) {
+    if (v.status === 'DELIVERED' || v.status === 'CANCELLED') {
+      return '<span class="text-xs text-slate-400">-</span>';
+    }
+    if (v.isAging || v.agingDays >= 60) {
+      return `<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">${v.agingDays} วัน</span>`;
+    }
+    if (v.agingDays >= 30) {
+      return `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">${v.agingDays} วัน</span>`;
+    }
+    return `<span class="text-xs text-slate-600">${v.agingDays} วัน</span>`;
+  }
+
+  onActionMenu(container, (ds) => {
+    if (ds.editVeh) openVehicleModal(ds.editVeh);
+  });
+
   async function load() {
     const seq = ++reqSeq;
+    if (state.viewMode === 'table') {
+      resultsBox.className = 'card overflow-hidden';
+      resultsBox.innerHTML = `<table class="data-table"><tbody>${renderSkeletonRows(canSeeCosts ? 7 : 6, 6)}</tbody></table>`;
+    } else {
+      resultsBox.className = '';
+      resultsBox.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">${Array.from({ length: 8 }).map(() => '<div class="card p-3 space-y-2.5"><div class="skeleton h-36 rounded-lg"></div><div class="skeleton h-4 w-3/4"></div><div class="skeleton h-3 w-1/2"></div></div>').join('')}</div>`;
+    }
+
     const res = await api.get('/api/vehicles', {
-      ...state,
+      search: state.search,
+      brand: state.brand,
+      condition: state.condition,
+      status: state.status,
+      page: state.page,
+      limit: state.limit,
       agingOnly: state.agingOnly ? 'true' : '',
     });
     if (seq !== reqSeq) return;
     const rows = res.data || [];
 
     container.querySelector('#veh-total').textContent = fmtInt(res.total);
-    if (res.agingThresholdDays) {
-      container.querySelector('#veh-aging-lbl').textContent = `เฉพาะรถค้างสต็อก (≥${res.agingThresholdDays} วัน)`;
+
+    const emptyHtml = renderEmptyState({
+      icon: 'bike',
+      title: 'ไม่พบรถจักรยานยนต์ตามเงื่อนไข',
+      subtitle: 'ลองเปลี่ยนคำค้นหาหรือล้างตัวกรองสถานะเพื่อดูรถทั้งหมดในสต็อก',
+      actionHtml: `<button type="button" data-veh-clear class="btn-secondary btn-sm">ล้างตัวกรองทั้งหมด</button>`,
+    });
+
+    if (!rows.length) {
+      resultsBox.className = 'card overflow-hidden';
+      resultsBox.innerHTML = emptyHtml;
+      resultsBox.querySelector('[data-veh-clear]')?.addEventListener('click', resetFilters);
+      refreshIcons();
+      return;
     }
 
-    resultsBox.innerHTML = `
-      <div class="overflow-x-auto">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>รุ่นรถ / สี / ปี</th>
-              <th>VIN / เลขเครื่อง / ทะเบียน</th>
-              <th>สภาพ</th>
-              <th>สถานะรถ</th>
-              <th>เล่มเขียว / ทะเบียน</th>
-              <th class="text-right">อายุสต็อก</th>
-              ${canSeeCosts ? '<th class="text-right">ต้นทุนรวม</th>' : ''}
-              <th class="text-right">ราคาขาย</th>
-              <th class="text-right">จัดการ</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              rows.length
-                ? rows
-                    .map(
-                      (v) => `
+    if (state.viewMode === 'card') {
+      resultsBox.className = 'space-y-4';
+      resultsBox.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          ${rows
+            .map((v) => {
+              const cover = v.photos?.[0]?.fileId;
+              const title = `${v.brand} ${v.modelSnapshot?.modelName || ''}`.trim();
+              return `
+                <div class="card overflow-hidden flex flex-col hover:border-blue-300 hover:shadow-sm transition">
+                  <button type="button" data-veh360="${v._id}" class="relative h-40 bg-slate-100 flex items-center justify-center overflow-hidden group text-left">
+                    ${
+                      cover
+                        ? `<img src="/api/files/${encodeURIComponent(cover)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover group-hover:scale-105 transition" />`
+                        : `<i data-lucide="bike" class="w-10 h-10 text-slate-300"></i>`
+                    }
+                    <span class="absolute top-2.5 left-2.5">${statusBadge(v.status)}</span>
+                    <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 text-slate-700 border border-slate-200">${DOC_TYPE_LABELS[v.condition]}</span>
+                  </button>
+                  <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+                    <div>
+                      <button type="button" data-veh360="${v._id}" class="veh-link font-display font-semibold text-sm text-slate-900 truncate block w-full">${escapeHtml(title)}</button>
+                      <div class="text-xs text-slate-500 truncate">${escapeHtml(v.modelSnapshot?.subModel || '')} สี${escapeHtml(v.color)} • ปี ${v.year}</div>
+                      <div class="text-[11px] text-slate-400 truncate mt-1 font-mono">${escapeHtml(v.licensePlate || 'ไม่มีทะเบียน')} • ...${escapeHtml(String(v.vin || '').slice(-6))}</div>
+                    </div>
+                    <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <div>
+                        <div class="font-display font-bold text-slate-900 text-sm tabular-nums">${v.sellingPrice > 0 ? `฿${fmtMoney(v.sellingPrice)}` : '-'}</div>
+                        <div class="text-[11px] text-slate-400">${renderAgingBadge(v)}</div>
+                      </div>
+                      <button type="button" data-open-veh="${v._id}" class="btn-secondary btn-sm text-xs">เล่ม / แก้ไข</button>
+                    </div>
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>
+        <div class="card overflow-hidden">${renderPagination({ page: state.page, limit: state.limit, total: res.total })}</div>
+      `;
+    } else {
+      resultsBox.className = 'card overflow-hidden';
+      resultsBox.innerHTML = `
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead>
               <tr>
-                <td>
-                  <div class="font-semibold text-slate-900">${escapeHtml(v.brand)} ${escapeHtml(v.modelSnapshot?.modelName)}</div>
-                  <div class="text-xs text-slate-500">${escapeHtml(v.modelSnapshot?.subModel || '')} • สี${escapeHtml(v.color)} • ปี ${v.year}</div>
-                </td>
-                <td class="text-xs tabular-nums">
-                  <div class="font-semibold text-slate-800">${escapeHtml(v.vin)}</div>
-                  <div class="text-slate-500">เครื่อง: ${escapeHtml(v.engineNo)} ${v.licensePlate ? '• ' + escapeHtml(v.licensePlate) : ''}</div>
-                </td>
-                <td><span class="px-2 py-0.5 rounded text-xs font-semibold ${v.condition === 'NEW' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-700'}">${DOC_TYPE_LABELS[v.condition]}</span></td>
-                <td>${statusBadge(v.status)}</td>
-                <td class="text-xs">
-                  <div class="font-medium text-slate-700">${escapeHtml(GREENBOOK_LABELS[v.docsTracking?.greenBookLocation] || '-')}</div>
-                  <div class="text-slate-500">${escapeHtml(REG_LABELS[v.docsTracking?.registrationStatus] || '-')}</div>
-                </td>
-                <td class="text-right tabular-nums">
-                  ${
-                    v.isAging
-                      ? `<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">${v.agingDays} วัน</span>`
-                      : `<span class="text-xs text-slate-600">${v.agingDays} วัน</span>`
-                  }
-                </td>
-                ${canSeeCosts ? `<td class="text-right tabular-nums text-slate-700">฿${fmtMoney(v.costSummary?.totalCost)}</td>` : ''}
-                <td class="text-right tabular-nums font-bold text-slate-900">฿${fmtMoney(v.sellingPrice)}</td>
-                <td class="text-right whitespace-nowrap">
-                  <button type="button" data-open-veh="${v._id}" class="btn-secondary btn-sm">รายละเอียด / เล่ม</button>
-                </td>
+                <th>รถ / ทะเบียน / VIN</th>
+                <th>สี / ปี</th>
+                <th>สถานะรถ</th>
+                <th>เล่มเขียว / ทะเบียน</th>
+                <th class="text-right">อายุสต็อก</th>
+                ${canSeeCosts ? '<th class="text-right">ต้นทุนรวม</th>' : ''}
+                <th class="text-right">ราคาขาย</th>
+                <th class="text-right">จัดการ</th>
               </tr>
-            `
-                    )
-                    .join('')
-                : `<tr><td colspan="${canSeeCosts ? 9 : 8}" class="text-center py-10 text-slate-400">ไม่พบข้อมูลรถในสต็อก</td></tr>`
-            }
-          </tbody>
-        </table>
-      </div>
-      ${renderPagination({ page: state.page, limit: state.limit, total: res.total })}
-    `;
+            </thead>
+            <tbody>
+              ${rows
+                .map(
+                  (v) => `
+                <tr>
+                  <td>${renderVehicleLink(v)}</td>
+                  <td class="text-xs text-slate-600 whitespace-nowrap">
+                    <div class="font-medium text-slate-800">${escapeHtml(v.color || '-')}</div>
+                    <div class="text-slate-400">ปี ${v.year} • ${fmtInt(v.mileage)} กม.</div>
+                  </td>
+                  <td>${statusBadge(v.status)}</td>
+                  <td class="text-xs">
+                    <div class="font-medium text-slate-700">${escapeHtml(GREENBOOK_LABELS[v.docsTracking?.greenBookLocation] || '-')}</div>
+                    <div class="text-slate-400">${escapeHtml(REG_LABELS[v.docsTracking?.registrationStatus] || '-')}</div>
+                  </td>
+                  <td class="text-right tabular-nums">${renderAgingBadge(v)}</td>
+                  ${canSeeCosts ? `<td class="text-right tabular-nums text-slate-600">฿${fmtMoney(v.costSummary?.totalCost)}</td>` : ''}
+                  <td class="text-right tabular-nums font-bold text-slate-900">${v.sellingPrice > 0 ? `฿${fmtMoney(v.sellingPrice)}` : '-'}</td>
+                  <td class="text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5">
+                      <button type="button" data-veh360="${v._id}" class="btn-secondary btn-sm">ดู 360°</button>
+                      ${renderActionMenu([
+                        { label: 'แก้ไขข้อมูล / เล่มเขียว', icon: 'edit-3', attrs: `data-edit-veh="${v._id}"` },
+                      ])}
+                    </div>
+                  </td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        ${renderPagination({ page: state.page, limit: state.limit, total: res.total })}
+      `;
+    }
 
     resultsBox.querySelectorAll('[data-page]').forEach((b) => {
       b.onclick = () => {
@@ -162,28 +293,37 @@ export async function renderVehicles(container, { user, canSeeCosts }) {
   bindLiveSearch(container.querySelector('#veh-search'), (val) => {
     state.search = val;
     state.page = 1;
+    syncPills();
     load();
   });
   container.querySelector('#veh-brand').addEventListener('change', (e) => {
     state.brand = e.target.value;
     state.page = 1;
+    syncPills();
     load();
   });
   container.querySelector('#veh-cond').addEventListener('change', (e) => {
     state.condition = e.target.value;
     state.page = 1;
+    syncPills();
     load();
   });
-  container.querySelector('#veh-status').addEventListener('change', (e) => {
-    state.status = e.target.value;
-    state.page = 1;
-    load();
+  container.querySelector('#veh-reset').addEventListener('click', resetFilters);
+  container.querySelectorAll('[data-veh-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.viewMode = btn.dataset.vehView;
+      container.querySelectorAll('[data-veh-view]').forEach((b) => {
+        const active = b.dataset.vehView === state.viewMode;
+        b.classList.toggle('bg-white', active);
+        b.classList.toggle('text-slate-900', active);
+        b.classList.toggle('shadow-sm', active);
+        b.classList.toggle('text-slate-500', !active);
+      });
+      load();
+    });
   });
-  container.querySelector('#veh-aging').addEventListener('change', (e) => {
-    state.agingOnly = e.target.checked;
-    state.page = 1;
-    load();
-  });
+
+  syncPills();
 
   async function openVehicleModal(id) {
     const res = await api.get(`/api/vehicles/${id}`);

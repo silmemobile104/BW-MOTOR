@@ -10,15 +10,31 @@ import {
   MOVEMENT_TYPE_LABELS,
 } from '../utils/format.js';
 import { toast, openModal, renderPagination, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { renderEmptyState } from '../components/uiKit.js';
+import { renderStatusPills, renderActionMenu, onActionMenu } from '../components/tableKit.js';
 
-export async function renderInventory(container, { user, canSeeCosts }) {
+export async function renderInventory(container, { user, canSeeCosts, routeParams = {} }) {
   let activeTab = 'products'; // 'products' | 'movements'
-  let state = { category: '', stockStatus: '', lowStock: false, search: '', page: 1 };
+  let state = { category: '', stockStatus: '', lowStock: false, search: routeParams.search || '', page: 1 };
+  let latestRows = [];
   const PAGE_LIMIT = 50;
   let reqSeq = 0;
   const canManageStock = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
   const canEditProduct = ['MANAGEMENT', 'PURCHASING', 'INVENTORY'].includes(user.role);
   const canViewMovements = ['MANAGEMENT', 'INVENTORY', 'PURCHASING', 'ACCOUNTING'].includes(user.role);
+
+  const CAT_PILLS = [
+    { value: '', label: 'ทั้งหมด' },
+    { value: 'PART', label: 'อะไหล่ทั่วไป' },
+    { value: 'ACCESSORY', label: 'ชุดแต่ง' },
+    { value: 'CARE', label: 'น้ำมัน / ดูแลรถ' },
+  ];
+
+  onActionMenu(container, (ds) => {
+    if (ds.moveProd) openMoveBucketModal(latestRows.find((x) => x._id === ds.moveProd));
+    if (ds.adjustProd) openAuditAdjustModal(latestRows.find((x) => x._id === ds.adjustProd));
+    if (ds.editProd) openProductModal(latestRows.find((x) => x._id === ds.editProd));
+  });
 
   function renderShell() {
     if (activeTab === 'products') {
@@ -26,32 +42,30 @@ export async function renderInventory(container, { user, canSeeCosts }) {
         <div class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex rounded-xl bg-white border border-slate-200 p-1">
-              <button type="button" data-tab="products" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#1D4ED8] text-white">รายการคลังสินค้า (3 คลัง)</button>
-              ${canViewMovements ? `<button type="button" data-tab="movements" class="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100">ประวัติเคลื่อนไหวสต็อก</button>` : ''}
+              <button type="button" data-tab="products" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-[#0F172A] text-white">รายการคลังสินค้า (3 คลัง)</button>
+              ${canViewMovements ? `<button type="button" data-tab="movements" class="px-4 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100">ประวัติเคลื่อนไหวสต็อก</button>` : ''}
             </div>
-            ${canEditProduct ? `<button id="btn-add-prod" class="btn-primary"><i data-lucide="plus" class="w-4 h-4"></i> เพิ่มอะไหล่ / ชุดแต่งใหม่</button>` : ''}
+            ${canEditProduct ? `<button id="btn-add-prod" class="btn-primary"><i data-lucide="plus" class="w-4 h-4"></i> เพิ่มอะไหล่ / ชุดแต่ง</button>` : ''}
           </div>
 
-          <div class="card p-4 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <input id="inv-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหา SKU, Part No., ชื่อสินค้า, รุ่นรถที่รองรับ..." class="input-field w-72" />
-              <select id="inv-cat" class="input-field w-48">
-                <option value="">ทุกหมวดหมู่</option>
-                <option value="PART" ${state.category === 'PART' ? 'selected' : ''}>อะไหล่ทั่วไป / แท้ศูนย์</option>
-                <option value="ACCESSORY" ${state.category === 'ACCESSORY' ? 'selected' : ''}>ชุดแต่ง / อุปกรณ์ขับขี่</option>
-                <option value="CARE" ${state.category === 'CARE' ? 'selected' : ''}>น้ำมันเครื่อง / ดูแลรถ</option>
-              </select>
-              <select id="inv-stock" class="input-field w-44">
-                <option value="" ${state.stockStatus === '' ? 'selected' : ''}>สต็อก: ทั้งหมด</option>
-                <option value="IN_STOCK" ${state.stockStatus === 'IN_STOCK' ? 'selected' : ''}>พร้อมขาย (มีสต็อก)</option>
-                <option value="OUT_OF_STOCK" ${state.stockStatus === 'OUT_OF_STOCK' ? 'selected' : ''}>หมดสต็อก (0)</option>
-              </select>
-              <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 px-3 py-2 rounded-lg border border-rose-200 cursor-pointer">
-                <input type="checkbox" id="inv-low" ${state.lowStock ? 'checked' : ''} class="rounded border-rose-300" />
-                เฉพาะสต็อกใกล้หมด
-              </label>
+          <div class="card p-4 space-y-3">
+            <div id="inv-cat-pills">${renderStatusPills(CAT_PILLS, state.category, 'data-inv-cat')}</div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <input id="inv-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหา SKU, Part No., ชื่อสินค้า, รุ่นรถ..." class="input-field w-72" />
+                <select id="inv-stock" class="input-field w-44">
+                  <option value="" ${state.stockStatus === '' ? 'selected' : ''}>สต็อก: ทั้งหมด</option>
+                  <option value="IN_STOCK" ${state.stockStatus === 'IN_STOCK' ? 'selected' : ''}>พร้อมขาย (มีสต็อก)</option>
+                  <option value="OUT_OF_STOCK" ${state.stockStatus === 'OUT_OF_STOCK' ? 'selected' : ''}>หมดสต็อก (0)</option>
+                </select>
+                <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 px-3 py-2 rounded-lg border border-rose-200 cursor-pointer">
+                  <input type="checkbox" id="inv-low" ${state.lowStock ? 'checked' : ''} class="rounded border-rose-300" />
+                  ใกล้หมดสต็อก
+                </label>
+                <button type="button" id="inv-reset" class="btn-ghost btn-sm text-xs ${state.search || state.category || state.stockStatus || state.lowStock ? '' : 'hidden'}">ล้างตัวกรอง</button>
+              </div>
+              <div class="text-xs font-semibold text-slate-500">ทั้งหมด <span id="inv-total" class="text-slate-900 tabular-nums">0</span> รายการ</div>
             </div>
-            <div class="text-xs font-semibold text-slate-500">ทั้งหมด <span id="inv-total" class="text-slate-900 tabular-nums">0</span> รายการ</div>
           </div>
 
           <div id="inv-results" class="card overflow-hidden"></div>
@@ -63,10 +77,13 @@ export async function renderInventory(container, { user, canSeeCosts }) {
         state.page = 1;
         load();
       });
-      container.querySelector('#inv-cat').addEventListener('change', (e) => {
-        state.category = e.target.value;
-        state.page = 1;
-        load();
+      container.querySelectorAll('[data-inv-cat]').forEach((b) => {
+        b.onclick = () => {
+          state.category = b.dataset.invCat;
+          state.page = 1;
+          renderShell();
+          load();
+        };
       });
       container.querySelector('#inv-stock').addEventListener('change', (e) => {
         state.stockStatus = e.target.value;
@@ -76,6 +93,11 @@ export async function renderInventory(container, { user, canSeeCosts }) {
       container.querySelector('#inv-low').addEventListener('change', (e) => {
         state.lowStock = e.target.checked;
         state.page = 1;
+        load();
+      });
+      container.querySelector('#inv-reset')?.addEventListener('click', () => {
+        state = { category: '', stockStatus: '', lowStock: false, search: '', page: 1 };
+        renderShell();
         load();
       });
       container.querySelector('#btn-add-prod')?.addEventListener('click', () => openProductModal(null));
@@ -117,63 +139,84 @@ export async function renderInventory(container, { user, canSeeCosts }) {
       });
       if (seq !== reqSeq || activeTab !== 'products') return;
       const rows = res.data || [];
+      latestRows = rows;
       const total = res.total ?? rows.length;
 
       const totalEl = container.querySelector('#inv-total');
       if (totalEl) totalEl.textContent = fmtInt(total);
+      container.querySelector('#inv-reset')?.classList.toggle('hidden', !(state.search || state.category || state.stockStatus || state.lowStock));
 
-      resultsBox.innerHTML = `
+      resultsBox.innerHTML = rows.length
+        ? `
         <div class="overflow-x-auto">
           <table class="data-table">
             <thead>
               <tr>
-                <th>SKU / ชื่อสินค้า</th>
+                <th>สินค้า / SKU</th>
                 <th>หมวด</th>
-                <th class="text-right">พร้อมขาย</th>
-                <th class="text-right">คลังเคลม</th>
-                <th class="text-right">ชำรุด</th>
-                <th class="text-right">จุดสั่งซื้อ</th>
+                <th class="text-right">คงเหลือ (3 คลัง)</th>
                 ${canSeeCosts ? '<th class="text-right">ต้นทุนเฉลี่ย</th>' : ''}
                 <th class="text-right">ราคาขาย</th>
                 <th class="text-right">จัดการ</th>
               </tr>
             </thead>
             <tbody>
-              ${
-                rows.length
-                  ? rows
-                      .map((p) => {
-                        const isLow = p.sellableQty <= p.reorderPoint;
-                        return `
+              ${rows
+                .map((p) => {
+                  const isLow = p.sellableQty <= p.reorderPoint;
+                  const menuItems = [];
+                  if (canManageStock) {
+                    menuItems.push({ label: 'โอนย้ายคลัง (3 คลัง)', icon: 'arrow-left-right', attrs: `data-move-prod="${p._id}"` });
+                    menuItems.push({ label: 'ตรวจนับ / ขอปรับยอด', icon: 'sliders-horizontal', attrs: `data-adjust-prod="${p._id}"` });
+                  }
+                  if (canEditProduct) {
+                    menuItems.push({ label: 'แก้ไขข้อมูลสินค้า', icon: 'edit-3', attrs: `data-edit-prod="${p._id}"` });
+                  }
+                  return `
                 <tr>
                   <td>
                     <div class="font-semibold text-slate-900">${escapeHtml(p.name)}</div>
                     <div class="text-xs text-slate-500 tabular-nums">${escapeHtml(p.sku)} ${p.partNumber ? '• P/N: ' + escapeHtml(p.partNumber) : ''}</div>
                     ${(p.compatibleModels || []).length ? `<div class="text-[11px] text-slate-400 truncate max-w-md">รองรับ: ${escapeHtml(p.compatibleModels.join(', '))}</div>` : ''}
                   </td>
-                  <td class="text-xs font-medium">${escapeHtml(DOC_TYPE_LABELS[p.category] || p.category)}</td>
-                  <td class="text-right tabular-nums font-bold ${isLow ? 'text-rose-700' : 'text-emerald-700'}">${fmtInt(p.sellableQty)} <span class="text-xs font-normal text-slate-400">${escapeHtml(p.unit)}</span></td>
-                  <td class="text-right tabular-nums text-amber-700">${fmtInt(p.claimQty)}</td>
-                  <td class="text-right tabular-nums text-rose-600">${fmtInt(p.damagedQty)}</td>
-                  <td class="text-right tabular-nums text-slate-500">${fmtInt(p.reorderPoint)}</td>
-                  ${canSeeCosts ? `<td class="text-right tabular-nums text-slate-600">฿${fmtMoney(p.avgCost)}</td>` : ''}
-                  <td class="text-right tabular-nums font-semibold">฿${fmtMoney(p.sellingPrice)}</td>
-                  <td class="text-right whitespace-nowrap space-x-1">
-                    ${canManageStock ? `<button type="button" data-move="${p._id}" class="btn-secondary btn-sm">โอนคลัง</button>` : ''}
-                    ${canManageStock ? `<button type="button" data-adjust="${p._id}" class="btn-secondary btn-sm">ตรวจนับ/ปรับยอด</button>` : ''}
-                    ${canEditProduct ? `<button type="button" data-edit="${p._id}" class="btn-secondary btn-sm">แก้ไข</button>` : ''}
+                  <td class="text-xs font-medium text-slate-600">${escapeHtml(DOC_TYPE_LABELS[p.category] || p.category)}</td>
+                  <td class="text-right">
+                    <div class="tabular-nums font-bold ${isLow ? 'text-rose-700' : 'text-emerald-700'}">
+                      ${fmtInt(p.sellableQty)} <span class="text-xs font-normal text-slate-400">${escapeHtml(p.unit)}</span>
+                      ${isLow ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">ใกล้หมด</span>' : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-400 tabular-nums">
+                      เคลม ${fmtInt(p.claimQty)} • ชำรุด ${fmtInt(p.damagedQty)} • เตือน ≤${fmtInt(p.reorderPoint)}
+                    </div>
                   </td>
-                </tr>
-              `;
-                      })
-                      .join('')
-                  : `<tr><td colspan="${canSeeCosts ? 9 : 8}" class="text-center py-10 text-slate-400">ไม่พบสินค้าในคลัง</td></tr>`
-              }
+                  ${canSeeCosts ? `<td class="text-right tabular-nums text-slate-600">฿${fmtMoney(p.avgCost)}</td>` : ''}
+                  <td class="text-right tabular-nums font-semibold text-slate-900">฿${fmtMoney(p.sellingPrice)}</td>
+                  <td class="text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5">
+                      ${canManageStock ? `<button type="button" data-move="${p._id}" class="btn-secondary btn-sm">โอนคลัง</button>` : canEditProduct ? `<button type="button" data-edit="${p._id}" class="btn-secondary btn-sm">แก้ไข</button>` : ''}
+                      ${menuItems.length > 1 ? renderActionMenu(menuItems) : ''}
+                    </div>
+                  </td>
+                </tr>`;
+                })
+                .join('')}
             </tbody>
           </table>
         </div>
         ${renderPagination({ page: state.page, limit: PAGE_LIMIT, total })}
-      `;
+      `
+        : renderEmptyState({
+            icon: 'boxes',
+            title: 'ไม่พบสินค้าในคลัง',
+            subtitle: 'ลองปรับคำค้นหาหรือล้างตัวกรองเพื่อดูสินค้าทั้งหมด',
+            actionHtml: `<button type="button" data-inv-clear class="btn-secondary btn-sm">ล้างตัวกรอง</button>`,
+          });
+
+      resultsBox.querySelector('[data-inv-clear]')?.addEventListener('click', () => {
+        state = { category: '', stockStatus: '', lowStock: false, search: '', page: 1 };
+        renderShell();
+        load();
+      });
 
       resultsBox.querySelectorAll('[data-page]').forEach((b) => {
         b.onclick = () => {

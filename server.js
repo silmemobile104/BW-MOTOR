@@ -7,6 +7,7 @@ const { getDriveStatus } = require('./src/services/driveService');
 const { ROLE_LIST } = require('./src/config/constants');
 const { DEFAULT_ROLE_MENUS, clearPermissionCache } = require('./src/services/permissionService');
 const { ensureDefaultServiceCatalog } = require('./src/controllers/serviceCatalogController');
+const { ensureDefaultAccounts } = require('./src/services/ledgerService');
 const RolePermission = require('./src/models/RolePermission');
 const Counter = require('./src/models/Counter');
 const User = require('./src/models/User');
@@ -19,6 +20,7 @@ let server;
 async function ensureBootstrapDefaults() {
   try {
     await ensureDefaultServiceCatalog();
+    await ensureDefaultAccounts();
 
     for (const role of ROLE_LIST) {
       await RolePermission.updateOne(
@@ -53,6 +55,20 @@ async function ensureBootstrapDefaults() {
           isActive: true,
         });
       }
+    }
+
+    const ledgerMigKey = 'MIGRATION_LEDGER_REPORTS_V1';
+    const prevLedgerMig = await Counter.findOneAndUpdate(
+      { key: ledgerMigKey },
+      { $setOnInsert: { key: ledgerMigKey, seq: 1 } },
+      { upsert: true, new: false }
+    );
+    if (!prevLedgerMig) {
+      await RolePermission.updateMany(
+        { role: { $in: ['MANAGEMENT', 'ACCOUNTING'] } },
+        { $addToSet: { menus: 'financial-reports' } }
+      );
+      clearPermissionCache();
     }
   } catch (err) {
     console.warn('[Bootstrap Warning]', err.message);

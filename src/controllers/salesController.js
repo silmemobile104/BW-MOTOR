@@ -15,6 +15,11 @@ const { sanitizeForRole } = require('../utils/sanitize');
 const { refreshDealCostingSnapshot } = require('../services/costingService');
 const { logAudit } = require('../utils/audit');
 const { hasAnyMenuPermission } = require('../services/permissionService');
+const {
+  postDealPayment,
+  voidDealPaymentEntries,
+  postPosSale,
+} = require('../services/ledgerService');
 const { createError } = require('../middlewares/errorHandler');
 
 async function listDeals(req, res, next) {
@@ -28,7 +33,8 @@ async function listDeals(req, res, next) {
     if (settlementStatus) filter.settlementStatus = settlementStatus;
 
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       const [custIds, vehIds] = await Promise.all([
         Customer.find({ $or: [{ fullName: rx }, { phone: rx }] }).select('_id').lean(),
         Vehicle.find({ $or: [{ vin: rx }, { licensePlate: rx }, { 'modelSnapshot.modelName': rx }] })
@@ -402,6 +408,10 @@ async function createDeal(req, res, next) {
     await refreshDealCostingSnapshot(deal, vehicle);
     await deal.save();
 
+    if (deal.payments.length > 0) {
+      await postDealPayment({ deal, payment: deal.payments[0], user: req.user });
+    }
+
     // Update vehicle status
     vehicle.status =
       saleType === 'FINANCE' && builtFinance.financeStatus === 'SUBMITTED'
@@ -554,6 +564,9 @@ async function addDealPayment(req, res, next) {
     const deal = await SalesDeal.findById(req.params.id);
     if (!deal) throw createError(404, 'ไม่พบรายการขาย');
     if (deal.status === 'CANCELLED') throw createError(400, 'รายการขายนี้ถูกยกเลิกแล้ว');
+    if (deal.status === 'COMPLETED') {
+      throw createError(400, 'ไม่สามารถเพิ่มรายการรับเงินในใบขายที่ส่งมอบรถไปแล้วได้ (กรุณาบันทึกรับชำระที่เอกสาร AR ในเมนูบัญชี)');
+    }
 
     const { type, amount, method = 'TRANSFER', paidAt, slipFileId = '', referenceNo = '', note = '', verifyNow = false } =
       req.body;
@@ -574,6 +587,14 @@ async function addDealPayment(req, res, next) {
     });
 
     await deal.save();
+
+    if (deal.status === 'ACTIVE' && deal.payments.length > 0) {
+      await postDealPayment({
+        deal,
+        payment: deal.payments[deal.payments.length - 1],
+        user: req.user,
+      });
+    }
 
     await logAudit({
       user: req.user,
@@ -692,6 +713,25 @@ async function updateDealPayment(req, res, next) {
     const revertedSettlement = await recheckSettlementAfterPaymentChange(deal);
     await deal.save();
 
+    if (
+      before.amount !== payment.amount ||
+      before.method !== payment.method ||
+      before.type !== payment.type
+    ) {
+      await voidDealPaymentEntries(deal._id, payment._id, {
+        reason: `แก้ไขรายการรับเงินในใบที่ 3 (${deal.docNo})`,
+        user: req.user,
+      });
+      if (payment.type !== 'FINANCE_PAYOUT') {
+        await postDealPayment({
+          deal,
+          payment,
+          user: req.user,
+          keySuffix: String(Date.now()),
+        });
+      }
+    }
+
     await logAudit({
       user: req.user,
       action: 'UPDATE_DEAL_PAYMENT',
@@ -775,6 +815,11 @@ async function deleteDealPayment(req, res, next) {
         : 'ลบรายการรับเงินในใบที่ 3',
       before,
       after: { deleted: true, revertedSettlement },
+    });
+
+    await voidDealPaymentEntries(deal._id, req.params.paymentId, {
+      reason: `ลบรายการรับเงินในใบที่ 3 (${deal.docNo})`,
+      user: req.user,
     });
 
     res.json({
@@ -965,12 +1010,18 @@ async function createPosSale(req, res, next) {
       posQtyByProd.set(pid, (posQtyByProd.get(pid) || 0) + Math.max(1, Number(item.qty || 1)));
     }
 
-    // Validate stock first
+    // Validate stock first using cached Product instances (prevents duplicate-SKU lost updates)
+    const productCache = new Map();
     const resolvedItems = [];
     let rawTotal = 0;
     for (const item of items) {
-      const product = await Product.findById(item.productId);
-      if (!product) throw createError(404, 'ไม่พบสินค้าในคลัง');
+      const pid = String(item.productId || '');
+      let product = productCache.get(pid);
+      if (!product) {
+        product = await Product.findById(item.productId);
+        if (!product) throw createError(404, 'ไม่พบสินค้าในคลัง');
+        productCache.set(pid, product);
+      }
       const qty = Math.max(1, Number(item.qty || 1));
       const totalReq = posQtyByProd.get(String(product._id)) || qty;
       if (product.sellableQty < totalReq) {
@@ -981,7 +1032,7 @@ async function createPosSale(req, res, next) {
       }
       const unitPrice = Number(item.unitPrice ?? product.sellingPrice);
       const amount = round2(unitPrice * qty);
-      rawTotal += amount;
+      rawTotal = round2(rawTotal + amount);
       resolvedItems.push({ product, qty, unitPrice, amount });
     }
 
@@ -1023,10 +1074,12 @@ async function createPosSale(req, res, next) {
       issuedBy: req.user._id,
     });
 
-    // Deduct stock & record movement
+    // Deduct stock on cached Product instances & save each unique product once
+    let posTotalCost = 0;
     for (const r of resolvedItems) {
       r.product.sellableQty -= r.qty;
-      await r.product.save();
+      const unitCost = Number(r.product.avgCost || 0);
+      posTotalCost = round2(posTotalCost + r.qty * unitCost);
 
       await StockMovement.create({
         docNo,
@@ -1034,7 +1087,7 @@ async function createPosSale(req, res, next) {
         type: 'POS_OUT',
         bucket: 'SELLABLE',
         qtyChange: -r.qty,
-        unitCost: Number(r.product.avgCost || 0),
+        unitCost,
         refDocType: 'AccountingDoc',
         refDocId: accDoc._id,
         refDocNo: docNo,
@@ -1043,6 +1096,11 @@ async function createPosSale(req, res, next) {
         approvalStatus: 'APPROVED',
       });
     }
+    for (const prod of productCache.values()) {
+      await prod.save();
+    }
+
+    await postPosSale({ accDoc, totalCost: posTotalCost, user: req.user });
 
     await logAudit({
       user: req.user,

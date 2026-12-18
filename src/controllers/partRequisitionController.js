@@ -7,6 +7,7 @@ const User = require('../models/User');
 const { generateDocNo } = require('../utils/counter');
 const { sanitizeForRole } = require('../utils/sanitize');
 const { recalculateVehicleCost } = require('../services/costingService');
+const { postPartRequisitionIssue } = require('../services/ledgerService');
 const { round2 } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
@@ -401,6 +402,9 @@ async function issueRequisition(req, res, next) {
       await prep.save();
       await recalculateVehicleCost(prep.vehicleId);
     }
+
+    // Single point of double-entry posting for parts issued via PartRequisition (1302 -> 1301/5102/5305)
+    await postPartRequisitionIssue({ requisition: doc, prep, job, user: req.user });
 
     await logAudit({
       user: req.user,

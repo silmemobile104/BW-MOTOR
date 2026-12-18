@@ -55,7 +55,7 @@ export function isCardExpired(isoYmd) {
   // Permanent Thai ID cards (ตลอดชีพ) sometimes report year 9999 or 2999
   const year = Number(isoYmd.slice(0, 4));
   if (year >= 2500) return false;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
   return isoYmd < todayIso;
 }
 

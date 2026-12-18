@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { escapeHtml, fmtInt } from '../utils/format.js';
 import { renderPagination, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { renderEmptyState } from '../components/uiKit.js';
 import {
   openCustomerFormModal,
   formatThaiBeDate,
@@ -8,7 +9,7 @@ import {
   REFERRAL_SOURCES,
 } from '../utils/smartcard.js';
 
-export async function renderMembers(container, { user, allowedMenus = [] }) {
+export async function renderMembers(container, { user, allowedMenus = [], routeParams = {} }) {
   const canEditMembers =
     ['MANAGEMENT', 'SALES', 'ACCOUNTING'].includes(user.role) ||
     allowedMenus.includes('members') ||
@@ -18,7 +19,7 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
     allowedMenus.includes('accounting');
 
   const PAGE_LIMIT = 50;
-  const state = { search: '', customerType: '', referralSource: '', page: 1 };
+  const state = { search: routeParams.search || '', customerType: '', referralSource: '', page: 1 };
   let rows = [];
   let reqSeq = 0;
 
@@ -43,7 +44,7 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
       <!-- Filter Bar (Instant Real-Time, No Search Button) -->
       <div class="card p-4 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <input id="mem-search" type="search" value="" placeholder="ค้นหาชื่อสมาชิก (ไทย/อังกฤษ), เบอร์โทร, เลขบัตรประชาชน / ผู้เสียภาษี..." class="input-field w-80 max-w-full" />
+          <input id="mem-search" type="search" value="${escapeHtml(state.search)}" placeholder="ค้นหาชื่อสมาชิก (ไทย/อังกฤษ), เบอร์โทร, เลขบัตรประชาชน / ผู้เสียภาษี..." class="input-field w-80 max-w-full" />
           <select id="mem-type" class="input-field w-40">
             <option value="">ทุกประเภท</option>
             <option value="INDIVIDUAL">บุคคลธรรมดา</option>
@@ -53,6 +54,7 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
             <option value="">รู้จักจาก: ทั้งหมด</option>
             ${REFERRAL_SOURCES.map((src) => `<option value="${escapeHtml(src)}">${escapeHtml(src)}</option>`).join('')}
           </select>
+          <button type="button" id="mem-reset" class="btn-ghost btn-sm text-xs ${state.search ? '' : 'hidden'}">ล้างตัวกรอง</button>
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <span class="text-xs font-semibold text-slate-500">แสดง <span id="mem-filtered-count" class="text-slate-900 tabular-nums">0</span> ราย</span>
@@ -115,8 +117,7 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
               <th>ชื่อ-นามสกุล / นิติบุคคล</th>
               <th>ประเภท</th>
               <th>รู้จักจาก</th>
-              <th>เลขบัตรประชาชน / ผู้เสียภาษี</th>
-              <th>เบอร์โทร</th>
+              <th>เบอร์โทร / เลขบัตร</th>
               <th>ที่อยู่</th>
               ${canEditMembers ? '<th class="text-right">จัดการ</th>' : ''}
             </tr>
@@ -165,8 +166,10 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
                                 : '<span class="text-slate-400">-</span>'
                             }
                           </td>
-                          <td class="text-xs tabular-nums whitespace-nowrap">${escapeHtml(c.idCardOrTaxId || '-')}</td>
-                          <td class="text-xs tabular-nums whitespace-nowrap">${escapeHtml(c.phone || '-')}</td>
+                          <td class="text-xs tabular-nums whitespace-nowrap">
+                            <div class="font-semibold text-slate-800">${escapeHtml(c.phone || '-')}</div>
+                            <div class="text-slate-400">${escapeHtml(c.idCardOrTaxId || '-')}</div>
+                          </td>
                           <td class="text-xs text-slate-600">${escapeHtml(c.address || '-')}</td>
                           ${
                             canEditMembers
@@ -177,7 +180,7 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
                       `;
                     })
                     .join('')
-                : `<tr><td colspan="${canEditMembers ? 7 : 6}" class="text-center py-10 text-slate-400">ยังไม่มีข้อมูลสมาชิกในเงื่อนไขนี้ (กด "เพิ่มสมาชิก / อ่านบัตร" เพื่อเพิ่มสมาชิกด้วยเครื่องอ่านบัตรประชาชน)</td></tr>`
+                : `<tr><td colspan="${canEditMembers ? 6 : 5}" class="p-0">${renderEmptyState({ icon: 'contact', title: 'ไม่พบข้อมูลสมาชิก', subtitle: 'ลองปรับคำค้นหา หรือกดเพิ่มสมาชิกใหม่ด้วยเครื่องอ่านบัตรประชาชน', compact: true })}</td></tr>`
             }
           </tbody>
         </table>
@@ -204,16 +207,30 @@ export async function renderMembers(container, { user, allowedMenus = [] }) {
   bindLiveSearch(container.querySelector('#mem-search'), (val) => {
     state.search = val;
     state.page = 1;
+    container.querySelector('#mem-reset')?.classList.toggle('hidden', !(state.search || state.customerType || state.referralSource));
     load();
   });
   container.querySelector('#mem-type').addEventListener('change', (e) => {
     state.customerType = e.target.value;
     state.page = 1;
+    container.querySelector('#mem-reset')?.classList.toggle('hidden', !(state.search || state.customerType || state.referralSource));
     load();
   });
   container.querySelector('#mem-source').addEventListener('change', (e) => {
     state.referralSource = e.target.value;
     state.page = 1;
+    container.querySelector('#mem-reset')?.classList.toggle('hidden', !(state.search || state.customerType || state.referralSource));
+    load();
+  });
+  container.querySelector('#mem-reset')?.addEventListener('click', () => {
+    state.search = '';
+    state.customerType = '';
+    state.referralSource = '';
+    state.page = 1;
+    container.querySelector('#mem-search').value = '';
+    container.querySelector('#mem-type').value = '';
+    container.querySelector('#mem-source').value = '';
+    container.querySelector('#mem-reset').classList.add('hidden');
     load();
   });
   container.querySelectorAll('[data-kpi-type]').forEach((btn) => {

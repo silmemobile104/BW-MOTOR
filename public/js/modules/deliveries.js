@@ -9,6 +9,9 @@ import {
   openPrintWindow,
 } from '../utils/format.js';
 import { toast, openModal, openBlankTransferPrintModal, renderPhotoGallery, bindLiveSearch, refreshIcons } from '../utils/ui.js';
+import { renderLockChecklist } from '../components/stepper.js';
+import { renderVehicleLink, renderActionMenu, onActionMenu } from '../components/tableKit.js';
+import { renderEmptyState } from '../components/uiKit.js';
 
 export async function renderDeliveries(container, { user, allowedMenus = [] }) {
   const canCreate = ['MANAGEMENT', 'SALES', 'INSPECTION'].includes(user.role) || allowedMenus.includes('deliveries');
@@ -42,6 +45,13 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
   const pendingBox = container.querySelector('#del-pending-box');
   const archiveBox = container.querySelector('#del-archive-box');
 
+  onActionMenu(container, (ds) => {
+    if (ds.printDel) openPrintWindow('DELIVERY', ds.printDel);
+    if (ds.printContract1) openPrintWindow('BLANK_SALE_CONTRACT', ds.printContract1, 'source=DELIVERY');
+    if (ds.printContract2) openPrintWindow('BLANK_SALE_CONTRACT', ds.printContract2, 'source=DELIVERY&copies=2');
+    if (ds.printDlt) openPrintWindow('BLANK_DLT_TRANSFER', ds.printDlt, 'source=DELIVERY');
+  });
+
   async function load() {
     const seq = ++reqSeq;
     const [delivRes, dealsRes] = await Promise.all([
@@ -74,8 +84,9 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
             <tr>
               <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(d.docNo)}</td>
               <td>
-                <div class="font-semibold">${escapeHtml(d.customerId?.fullName)}</div>
-                <div class="text-xs text-slate-500">${escapeHtml(d.vehicleId?.brand)} ${escapeHtml(d.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(d.vehicleId?.color)}) • ${(d.bundledAccessories || []).length ? `ชุดแต่งพ่วง ${d.bundledAccessories.length} ชิ้น` : 'รถมาตรฐาน'}</div>
+                <div class="font-semibold text-slate-900">${escapeHtml(d.customerId?.fullName)}</div>
+                ${d.vehicleId ? renderVehicleLink(d.vehicleId, { showCondition: false }) : ''}
+                ${(d.bundledAccessories || []).length ? `<span class="inline-block mt-0.5 text-[11px] px-1.5 py-0.5 rounded bg-blue-50 text-[#1D4ED8] border border-blue-200">ชุดแต่งพ่วง ${d.bundledAccessories.length} ชิ้น</span>` : ''}
               </td>
               <td>${d.saleType === 'CASH' ? statusBadge('APPROVED', 'เงินสด (ผ่าน)') : statusBadge(d.financeInfo?.financeStatus)}</td>
               <td>${statusBadge(d.settlementStatus)}</td>
@@ -116,8 +127,7 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
               <td class="font-semibold text-emerald-700 tabular-nums">${escapeHtml(del.docNo)}</td>
               <td class="text-xs tabular-nums">${escapeHtml(del.salesDealId?.docNo || '-')} (${DOC_TYPE_LABELS[del.salesDealId?.saleType] || '-'})</td>
               <td>
-                <div class="font-semibold">${escapeHtml(del.vehicleId?.brand)} ${escapeHtml(del.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(del.vehicleId?.color)})</div>
-                <div class="text-xs text-slate-500 tabular-nums">${escapeHtml(del.vehicleId?.vin || '-')}</div>
+                ${del.vehicleId ? renderVehicleLink(del.vehicleId, { showCondition: false }) : '<span class="text-slate-400">-</span>'}
               </td>
               <td>
                 <div class="font-medium">${escapeHtml(del.receiverName)}</div>
@@ -126,17 +136,20 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
               <td class="text-xs whitespace-nowrap">${fmtDate(del.deliveryDate)}</td>
               <td class="text-xs text-slate-600">${escapeHtml(del.deliveredBy?.fullName || '-')}</td>
               <td class="text-right whitespace-nowrap">
-                <div class="inline-flex items-center gap-1">
+                <div class="inline-flex items-center gap-1.5">
                   <button type="button" data-print-del="${del._id}" class="btn-secondary btn-sm"><i data-lucide="printer" class="w-3.5 h-3.5"></i> ใบที่ 4</button>
-                  <button type="button" data-print-blank-contract="${del._id}" class="btn-secondary btn-sm" title="พิมพ์สัญญาซื้อขาย (กรอกข้อมูลอัตโนมัติ)">สัญญาซื้อขาย</button>
-                  <button type="button" data-print-blank-dlt="${del._id}" class="btn-secondary btn-sm" title="พิมพ์แบบคำขอโอน ขส.บ. 10 (กรอกข้อมูลอัตโนมัติ 2 หน้า)">ขส.บ.10</button>
+                  ${renderActionMenu([
+                    { label: 'พิมพ์สัญญาซื้อขาย (1 ฉบับ)', icon: 'file-text', attrs: `data-print-contract1="${del._id}"` },
+                    { label: 'พิมพ์สัญญาซื้อขาย (2 ฉบับ ผู้ซื้อ/ผู้ขาย)', icon: 'copy', attrs: `data-print-contract2="${del._id}"` },
+                    { label: 'พิมพ์แบบคำขอโอน (ขส.บ.10)', icon: 'file-signature', attrs: `data-print-dlt="${del._id}"` },
+                  ])}
                 </div>
               </td>
             </tr>
           `
                   )
                   .join('')
-              : `<tr><td colspan="7" class="text-center py-8 text-slate-400">ยังไม่มีประวัติใบส่งมอบรถ</td></tr>`
+              : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'key', title: 'ยังไม่มีประวัติใบส่งมอบรถ', compact: true })}</td></tr>`
           }
         </tbody>
       </table>
@@ -179,40 +192,26 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
       { item: 'เอกสารป้ายทะเบียน/ชุดจดทะเบียน และ พ.ร.บ.', checked: true },
     ];
 
-    const lockPill = (ok, title) => `
-      <div class="flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold ${
-        ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
-      }">
-        <i data-lucide="${ok ? 'check-circle-2' : 'x-circle'}" class="w-4 h-4 shrink-0"></i>
-        <span>${title}</span>
-      </div>
-    `;
-
     const { overlay, close } = openModal({
       title: `ออกใบส่งมอบรถ (เอกสารใบที่ 4) — อ้างอิง ${deal.docNo}`,
       subtitle: `${deal.vehicleId?.brand} ${deal.vehicleId?.modelSnapshot?.modelName} • ลูกค้า: ${deal.customerId?.fullName}`,
       size: 'lg',
       bodyHtml: `
         <div class="space-y-4 text-sm">
-          <!-- 3-Point Hard Lock Banner -->
-          <div class="space-y-2">
-            <div class="font-display font-semibold text-xs text-slate-700 uppercase">ผลการตรวจ 3 เงื่อนไขล็อกก่อนปล่อยรถ (Backend Hard Lock)</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              ${lockPill(chk.checks.financePassed && chk.checks.discountPassed, '1. ไฟแนนซ์อนุมัติ / เงินสด + ส่วนลด')}
-              ${lockPill(chk.checks.qcPassed, '2. ผ่าน QC ใบที่ 2 (PDI + ชุดแต่ง)')}
-              ${lockPill(chk.checks.settlementPassed, '3. บัญชียืนยันรับเงิน (ใบที่ 3)')}
-            </div>
-            ${
-              !chk.eligible
-                ? `<div class="p-3 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-800 space-y-1">
-                     <div class="font-bold">ไม่สามารถปล่อยรถได้ในขณะนี้ (ระบบล็อกไว้):</div>
-                     ${chk.reasons.map((r) => `<div>• ${escapeHtml(r)}</div>`).join('')}
-                   </div>`
-                : `<div class="p-3 rounded-lg bg-emerald-50 border border-emerald-300 text-xs text-emerald-800 font-semibold">
-                     ผ่านครบทั้ง 3 เงื่อนไขแล้ว! เมื่อกดยืนยัน ระบบจะเปลี่ยนรถเป็น DELIVERED, ตัดสต็อกชุดแต่งพ่วงถาวร และสร้างลูกหนี้ไฟแนนซ์ (AR_FINANCE) อัตโนมัติ
-                   </div>`
-            }
-          </div>
+          <!-- Visual 3-Point Hard Lock Explainer -->
+          ${renderLockChecklist({
+            eligible: chk.eligible,
+            checks: chk.checks,
+            reasons: chk.reasons,
+            title: 'ผลการตรวจ 3 เงื่อนไขก่อนปล่อยรถ',
+          })}
+          ${
+            chk.eligible
+              ? `<div class="text-xs text-emerald-700 bg-emerald-50/50 border border-emerald-200 rounded-lg px-3.5 py-2">
+                  เมื่อกดยืนยัน ระบบจะเปลี่ยนสถานะรถเป็น <strong>ส่งมอบแล้ว</strong>, ตัดสต็อกชุดแต่งพ่วงถาวร และสร้างลูกหนี้ไฟแนนซ์อัตโนมัติ (กรณีผ่อน)
+                </div>`
+              : ''
+          }
 
           <form id="deliv-form" class="space-y-3">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -252,8 +251,8 @@ export async function renderDeliveries(container, { user, allowedMenus = [] }) {
       `,
       footerHtml: `
         <button type="button" data-close-modal class="btn-secondary">ปิด</button>
-        <button type="submit" form="deliv-form" class="btn-emerald">
-          <i data-lucide="check-circle" class="w-4 h-4"></i> ยืนยันส่งมอบรถ &amp; ออกใบที่ 4
+        <button type="submit" form="deliv-form" ${!chk.eligible ? 'disabled title="ยังไม่ผ่านเงื่อนไขปล่อยรถครบทั้ง 3 ข้อ"' : ''} class="btn-primary">
+          <i data-lucide="check-circle" class="w-4 h-4"></i> ${chk.eligible ? 'ยืนยันส่งมอบรถ &amp; ออกใบที่ 4' : 'ยังปล่อยรถไม่ได้ (ดูเงื่อนไขด้านบน)'}
         </button>
       `,
     });

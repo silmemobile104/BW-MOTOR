@@ -35,12 +35,22 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
     if (roleCode !== 'MANAGEMENT' && (meta.managementOnlyMenus || []).includes(menuId)) {
       return { locked: true, checked: false, title: 'เมนูจัดการสิทธิ์สงวนไว้เฉพาะฝ่ายบริหารเท่านั้น' };
     }
+    if (
+      !['MANAGEMENT', 'ACCOUNTING'].includes(roleCode) &&
+      (meta.financeOnlyMenus || []).includes(menuId)
+    ) {
+      return { locked: true, checked: false, title: 'เมนูงบการเงินสงวนไว้เฉพาะฝ่ายบริหารและฝ่ายบัญชีเท่านั้น' };
+    }
     return { locked: false };
   }
 
   function render() {
     if (!meta) return;
     const changes = countChanges();
+    const sensitiveWarnings = meta.roles
+      .filter((r) => r.costRestricted)
+      .filter((r) => (draftMatrix[r.code] || []).includes('accounting'))
+      .map((r) => r.label);
 
     // Group menus by section preserving order
     const sections = [];
@@ -83,6 +93,17 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
         </div>
 
         ${
+          sensitiveWarnings.length
+            ? `
+          <div class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+            <div><strong>คำเตือนด้านสิทธิ์:</strong> ตำแหน่ง <strong>${escapeHtml(sensitiveWarnings.join(', '))}</strong> ถูกเปิดสิทธิ์เข้าถึงเมนูบัญชี (ระบบหลังบ้านจะยังคงซ่อนต้นทุนซื้อและกำไรสุทธิไว้โดยอัตโนมัติ และจำกัดให้ดูได้เฉพาะใบเสร็จ/ใบกำกับภาษีเท่านั้น)</div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
           changes > 0
             ? `
           <div class="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
@@ -106,9 +127,14 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
                   ${meta.roles
                     .map((r) => {
                       const count = (draftMatrix[r.code] || []).length;
-                      const maxAllowed = r.code === 'MANAGEMENT'
-                        ? meta.menus.length
-                        : meta.menus.length - (meta.managementOnlyMenus || []).length;
+                      const maxAllowed =
+                        r.code === 'MANAGEMENT'
+                          ? meta.menus.length
+                          : r.code === 'ACCOUNTING'
+                          ? meta.menus.length - (meta.managementOnlyMenus || []).length
+                          : meta.menus.length -
+                            (meta.managementOnlyMenus || []).length -
+                            (meta.financeOnlyMenus || []).length;
                       return `
                     <th class="text-center min-w-[120px] align-top">
                       <div class="font-display font-bold text-slate-900">${escapeHtml(r.label)}</div>
@@ -147,6 +173,7 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
                         <div class="font-semibold text-slate-900 flex items-center gap-1.5">
                           <span>${escapeHtml(m.label)}</span>
                           ${m.managementOnly ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-900 text-white">เฉพาะผู้บริหาร</span>` : ''}
+                          ${m.financeOnly ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-700 text-white">ผู้บริหาร/บัญชี</span>` : ''}
                         </div>
                         <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(m.description || '')}</div>
                       </td>
@@ -175,14 +202,14 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
 
                           return `
                           <td class="text-center ${changed ? 'bg-blue-50/70' : ''}">
-                            <label class="inline-flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                            <label class="bw-switch" title="${escapeHtml(r.label)} — ${escapeHtml(m.label)}">
                               <input
                                 type="checkbox"
                                 data-perm-role="${r.code}"
                                 data-perm-menu="${m.id}"
                                 ${isChecked ? 'checked' : ''}
-                                class="w-4 h-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-[#1D4ED8] cursor-pointer"
                               />
+                              <span class="bw-switch-track"></span>
                             </label>
                           </td>
                         `;
@@ -231,7 +258,11 @@ export async function renderPermissions(container, { onPermissionsUpdated }) {
       btn.addEventListener('click', () => {
         const role = btn.dataset.roleAll;
         draftMatrix[role] = meta.menus
-          .filter((m) => role === 'MANAGEMENT' || !(meta.managementOnlyMenus || []).includes(m.id))
+          .filter((m) => {
+            if (role !== 'MANAGEMENT' && (meta.managementOnlyMenus || []).includes(m.id)) return false;
+            if (!['MANAGEMENT', 'ACCOUNTING'].includes(role) && (meta.financeOnlyMenus || []).includes(m.id)) return false;
+            return true;
+          })
           .map((m) => m.id);
         render();
       });

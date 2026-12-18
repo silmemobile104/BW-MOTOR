@@ -2,6 +2,7 @@ const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
 const { sanitizeForRole, isCostRestricted } = require('../utils/sanitize');
 const { generateDocNo } = require('../utils/counter');
+const { postStockAuditAdjust } = require('../services/ledgerService');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
 
@@ -230,6 +231,7 @@ async function requestStockAuditAdjust(req, res, next) {
     if (canAutoApprove) {
       product[field] += change;
       await product.save();
+      await postStockAuditAdjust({ movement, product, user: req.user });
     }
 
     await logAudit({

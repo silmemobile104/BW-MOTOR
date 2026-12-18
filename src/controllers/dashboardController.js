@@ -9,6 +9,13 @@ const AccountingDoc = require('../models/AccountingDoc');
 const StockMovement = require('../models/StockMovement');
 const Setting = require('../models/Setting');
 const { DEFAULT_SHOP_PROFILE, ROLES } = require('../config/constants');
+const {
+  aggregateAccountTotals,
+  isLedgerActive,
+  getThailandMonthStr,
+  parseThailandDateStart,
+} = require('../services/ledgerService');
+const { round2 } = require('../utils/finance');
 
 async function getDashboard(req, res, next) {
   try {
@@ -19,9 +26,7 @@ async function getDashboard(req, res, next) {
     const agingDays = settings.agingThresholdDays || 45;
     const agingCutoff = new Date(Date.now() - agingDays * 86400000);
 
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
+    const startOfMonth = parseThailandDateStart(`${getThailandMonthStr()}-01`);
 
     const [
       vehicleStatusAgg,
@@ -192,6 +197,41 @@ async function getDashboard(req, res, next) {
         0
       );
 
+      let ledgerSummary = null;
+      if (isLedgerActive()) {
+        try {
+          const [balMap, activeParts] = await Promise.all([
+            aggregateAccountTotals(),
+            Product.find({ isActive: true }).select('sellableQty claimQty avgCost').lean(),
+          ]);
+          const getB = (code, nb) => {
+            const t = balMap.get(code) || { debit: 0, credit: 0 };
+            return nb === 'DEBIT' ? round2(t.debit - t.credit) : round2(t.credit - t.debit);
+          };
+          const cash1101 = getB('1101', 'DEBIT');
+          const bank1102 = getB('1102', 'DEBIT');
+          const deposits2201 = getB('2201', 'CREDIT');
+          const ownerDrawings3201 = getB('3201', 'DEBIT');
+          const partsInventoryValue = round2(
+            activeParts.reduce(
+              (s, p) => s + Math.max(0, Number(p.sellableQty || 0) + Number(p.claimQty || 0)) * Number(p.avgCost || 0),
+              0
+            )
+          );
+          ledgerSummary = {
+            cash1101,
+            bank1102,
+            totalCash: round2(cash1101 + bank1102),
+            deposits2201,
+            freeCashAfterDeposits: round2(cash1101 + bank1102 - deposits2201),
+            ownerDrawings3201,
+            partsInventoryValue,
+          };
+        } catch {
+          ledgerSummary = null;
+        }
+      }
+
       data.financials = {
         monthlyDealsCount: monthDeals.length,
         monthlyRevenue,
@@ -203,6 +243,7 @@ async function getDashboard(req, res, next) {
         apSupplierCount: apSupplierAgg[0]?.count || 0,
         arClaimOutstanding: arClaimAgg[0]?.outstanding || 0,
         arClaimCount: arClaimAgg[0]?.count || 0,
+        ledgerSummary,
       };
     }
 

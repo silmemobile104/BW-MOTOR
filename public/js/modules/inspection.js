@@ -18,6 +18,8 @@ import {
   refreshIcons,
 } from '../utils/ui.js';
 import { openPartRequisitionModal } from './partRequisitions.js';
+import { renderVehicleLink, renderStatusPills } from '../components/tableKit.js';
+import { renderEmptyState } from '../components/uiKit.js';
 
 export async function renderInspection(container, { user, canSeeCosts }) {
   let activeTab = 'preps'; // 'preps' (Doc 2) | 'appraisals' (Doc 1 Used Inspection)
@@ -44,38 +46,46 @@ export async function renderInspection(container, { user, canSeeCosts }) {
       <div class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="inline-flex rounded-xl bg-white border border-slate-200 p-1">
-            <button type="button" data-tab="preps" class="px-4 py-2 rounded-lg text-sm font-semibold transition ${
-              activeTab === 'preps' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'
+            <button type="button" data-tab="preps" class="px-4 py-1.5 rounded-lg text-sm font-semibold transition ${
+              activeTab === 'preps' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'
             }">
-              ใบตรวจรับและเตรียมรถ (ใบที่ 2 / QC)
+              เตรียมรถ &amp; QC (ใบที่ 2)
             </button>
-            <button type="button" data-tab="appraisals" class="px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 ${
-              activeTab === 'appraisals' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-slate-100'
+            <button type="button" data-tab="appraisals" class="px-4 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-2 ${
+              activeTab === 'appraisals' ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:bg-slate-100'
             }">
               ตรวจสภาพรถมือ 2 (ใบที่ 1)
-              ${pendingInspectCount > 0 ? `<span class="px-1.5 py-0.5 text-xs rounded-full bg-amber-500 text-white">${pendingInspectCount}</span>` : ''}
+              ${pendingInspectCount > 0 ? `<span class="px-1.5 py-0.5 text-xs rounded-full bg-amber-500 text-white tabular-nums">${pendingInspectCount}</span>` : ''}
             </button>
           </div>
           ${
             activeTab === 'preps'
-              ? `<div class="flex items-center gap-2">
-                  <select id="prep-type-sel" class="input-field w-48">
+              ? `<div class="flex flex-wrap items-center gap-2">
+                  <select id="prep-type-sel" class="input-field w-44">
                     <option value="">ทุกประเภทงาน</option>
                     <option value="NEW_PDI" ${prepTypeFilter === 'NEW_PDI' ? 'selected' : ''}>PDI รถใหม่</option>
                     <option value="USED_RECON" ${prepTypeFilter === 'USED_RECON' ? 'selected' : ''}>เก็บงานรถมือ 2</option>
                     <option value="ACCESSORY_INSTALL" ${prepTypeFilter === 'ACCESSORY_INSTALL' ? 'selected' : ''}>ติดตั้งชุดแต่งพ่วง</option>
-                  </select>
-                  <select id="prep-qc-sel" class="input-field w-40">
-                    <option value="">ทุกสถานะ QC</option>
-                    <option value="IN_PROGRESS" ${qcFilter === 'IN_PROGRESS' ? 'selected' : ''}>กำลังดำเนินการ</option>
-                    <option value="QC_PASSED" ${qcFilter === 'QC_PASSED' ? 'selected' : ''}>QC ผ่าน</option>
-                    <option value="QC_FAILED" ${qcFilter === 'QC_FAILED' ? 'selected' : ''}>QC ไม่ผ่าน</option>
                   </select>
                   ${canEditPrep ? `<button type="button" id="btn-new-prep" class="btn-primary btn-sm"><i data-lucide="plus" class="w-4 h-4"></i> เปิดใบเตรียมรถ</button>` : ''}
                  </div>`
               : ''
           }
         </div>
+        ${
+          activeTab === 'preps'
+            ? `<div id="prep-qc-pills">${renderStatusPills(
+                [
+                  { value: '', label: 'ทั้งหมด' },
+                  { value: 'IN_PROGRESS', label: 'กำลังดำเนินการ' },
+                  { value: 'QC_PASSED', label: 'QC ผ่านแล้ว' },
+                  { value: 'QC_FAILED', label: 'QC ไม่ผ่าน' },
+                ],
+                qcFilter,
+                'data-qc-pill'
+              )}</div>`
+            : ''
+        }
 
         ${
           activeTab === 'preps'
@@ -104,8 +114,8 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                     <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(p.docNo)}</td>
                     <td class="text-xs font-medium">${escapeHtml(DOC_TYPE_LABELS[p.prepType] || p.prepType)}</td>
                     <td>
-                      <div class="font-semibold">${escapeHtml(p.vehicleId?.brand)} ${escapeHtml(p.vehicleId?.modelSnapshot?.modelName)} (${escapeHtml(p.vehicleId?.color)})</div>
-                      <div class="text-xs text-slate-500 tabular-nums">VIN: ${escapeHtml(p.vehicleId?.vin || '-')} • สถานะรถ: ${statusBadge(p.vehicleId?.status)}</div>
+                      ${p.vehicleId ? renderVehicleLink(p.vehicleId, { showCondition: false }) : '<span class="text-slate-400">-</span>'}
+                      ${p.vehicleId?.status ? `<div class="mt-0.5">${statusBadge(p.vehicleId.status)}</div>` : ''}
                     </td>
                     <td class="text-right tabular-nums">
                       <div>${(p.issuedParts || []).length} รายการ</div>
@@ -125,7 +135,7 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="7" class="text-center py-10 text-slate-400">ไม่พบใบตรวจรับและเตรียมรถ</td></tr>`
+                    : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'clipboard-check', title: 'ไม่พบใบตรวจรับและเตรียมรถ', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -175,7 +185,7 @@ export async function renderInspection(container, { user, canSeeCosts }) {
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="7" class="text-center py-10 text-slate-400">ไม่มีรายการตรวจสภาพรถมือ 2</td></tr>`
+                    : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'search-check', title: 'ไม่มีรายการตรวจสภาพรถมือ 2', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -196,9 +206,11 @@ export async function renderInspection(container, { user, canSeeCosts }) {
       prepTypeFilter = e.target.value;
       load();
     });
-    container.querySelector('#prep-qc-sel')?.addEventListener('change', (e) => {
-      qcFilter = e.target.value;
-      load();
+    container.querySelectorAll('[data-qc-pill]').forEach((b) => {
+      b.onclick = () => {
+        qcFilter = b.dataset.qcPill;
+        load();
+      };
     });
     container.querySelector('#btn-new-prep')?.addEventListener('click', openNewPrepModal);
     container.querySelectorAll('[data-print-prep]').forEach((b) => {
@@ -375,16 +387,28 @@ export async function renderInspection(container, { user, canSeeCosts }) {
 
     function renderChecklist() {
       const box = overlay.querySelector('#prep-checklist-box');
-      box.innerHTML = checklist
-        .map(
-          (c, i) => `
-        <label class="flex items-center gap-2.5 p-1.5 rounded hover:bg-slate-50 cursor-pointer">
-          <input type="checkbox" data-chk="${i}" ${c.checked ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-[#1D4ED8]" />
-          <span class="${c.checked ? 'line-through text-slate-400' : 'text-slate-800'}">${escapeHtml(c.item)}</span>
+      const doneCnt = checklist.filter((c) => c.checked).length;
+      const allDone = checklist.length > 0 && doneCnt === checklist.length;
+      box.innerHTML = `
+        <div class="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-slate-100">
+          <span class="text-xs text-slate-500">ตรวจแล้ว <strong class="text-slate-900 tabular-nums">${doneCnt} / ${checklist.length}</strong> รายการ</span>
+          ${checklist.length ? `<button type="button" id="btn-chk-toggle-all" class="btn-secondary btn-sm text-xs">${allDone ? 'ยกเลิกติ๊กทั้งหมด' : '✓ ติ๊กปกติทั้งหมด'}</button>` : ''}
+        </div>
+        ${checklist
+          .map(
+            (c, i) => `
+        <label class="flex items-center gap-2.5 p-2 rounded-lg hover:bg-slate-50 cursor-pointer border border-transparent ${c.checked ? 'bg-emerald-50/40' : ''}">
+          <input type="checkbox" data-chk="${i}" ${c.checked ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-emerald-600" />
+          <span class="text-sm ${c.checked ? 'text-emerald-800 font-medium' : 'text-slate-800'}">${escapeHtml(c.item)}</span>
         </label>
       `
-        )
-        .join('');
+          )
+          .join('')}
+      `;
+      box.querySelector('#btn-chk-toggle-all')?.addEventListener('click', () => {
+        checklist.forEach((c) => { c.checked = !allDone; });
+        renderChecklist();
+      });
       box.querySelectorAll('[data-chk]').forEach((cb) => {
         cb.onchange = () => {
           checklist[Number(cb.dataset.chk)].checked = cb.checked;
@@ -720,23 +744,27 @@ export async function renderInspection(container, { user, canSeeCosts }) {
       const total = rows.reduce((s, r) => s + Number(r.estimatedCost || 0), 0);
       overlay.querySelector('#apr-recon-total').value = total;
       overlay.querySelector('#apr-chk-table').innerHTML = `
-        <table class="data-table border border-slate-200">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs text-slate-500">เลือกผลตรวจแต่ละจุด หรือกดติ๊กปกติทั้งหมด</span>
+          <button type="button" id="btn-apr-all-ok" class="btn-secondary btn-sm text-xs">✓ ติ๊กปกติทั้งหมด</button>
+        </div>
+        <table class="data-table border border-slate-200 rounded-lg overflow-hidden">
           <thead><tr><th>หมวด</th><th>รายการตรวจเช็ก</th><th>ผลตรวจ</th><th>หมายเหตุ/ตำหนิ</th><th class="text-right">ประเมินค่าซ่อม (บาท)</th></tr></thead>
           <tbody>
             ${rows
               .map(
                 (r, idx) => `
               <tr>
-                <td class="text-xs text-slate-500">${escapeHtml(r.category)}</td>
-                <td>${escapeHtml(r.item)}</td>
-                <td>
-                  <select data-i="${idx}" data-f="status" class="input-field py-1 text-xs">
-                    <option value="OK" ${r.status === 'OK' ? 'selected' : ''}>ปกติ (OK)</option>
-                    <option value="REPAIR" ${r.status === 'REPAIR' ? 'selected' : ''}>ซ่อม (REPAIR)</option>
-                    <option value="REPLACE" ${r.status === 'REPLACE' ? 'selected' : ''}>เปลี่ยนใหม่ (REPLACE)</option>
-                  </select>
+                <td class="text-xs text-slate-500 whitespace-nowrap">${escapeHtml(r.category)}</td>
+                <td class="text-sm">${escapeHtml(r.item)}</td>
+                <td class="whitespace-nowrap">
+                  <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                    <button type="button" data-i="${idx}" data-set-st="OK" class="px-2 py-1 rounded-md font-semibold transition ${r.status === 'OK' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-white'}">ปกติ</button>
+                    <button type="button" data-i="${idx}" data-set-st="REPAIR" class="px-2 py-1 rounded-md font-semibold transition ${r.status === 'REPAIR' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-white'}">ซ่อม</button>
+                    <button type="button" data-i="${idx}" data-set-st="REPLACE" class="px-2 py-1 rounded-md font-semibold transition ${r.status === 'REPLACE' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:bg-white'}">เปลี่ยนใหม่</button>
+                  </div>
                 </td>
-                <td><input data-i="${idx}" data-f="note" value="${escapeHtml(r.note || '')}" class="input-field py-1 text-xs" /></td>
+                <td><input data-i="${idx}" data-f="note" value="${escapeHtml(r.note || '')}" class="input-field py-1 text-xs" placeholder="ระบุตำหนิ (ถ้ามี)" /></td>
                 <td class="w-32"><input type="number" min="0" data-i="${idx}" data-f="estimatedCost" value="${r.estimatedCost || 0}" class="input-field py-1 text-xs text-right tabular-nums" /></td>
               </tr>
             `
@@ -745,6 +773,16 @@ export async function renderInspection(container, { user, canSeeCosts }) {
           </tbody>
         </table>
       `;
+      overlay.querySelector('#btn-apr-all-ok')?.addEventListener('click', () => {
+        rows.forEach((r) => { r.status = 'OK'; });
+        renderRows();
+      });
+      overlay.querySelectorAll('[data-set-st]').forEach((b) => {
+        b.onclick = () => {
+          rows[Number(b.dataset.i)].status = b.dataset.setSt;
+          renderRows();
+        };
+      });
       overlay.querySelectorAll('[data-f]').forEach((inp) => {
         inp.onchange = () => {
           const i = Number(inp.dataset.i);

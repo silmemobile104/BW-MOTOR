@@ -7,6 +7,7 @@ const Setting = require('../models/Setting');
 const { DEFAULT_SHOP_PROFILE } = require('../config/constants');
 const { sanitizeForRole, isCostRestricted } = require('../utils/sanitize');
 const { recalculateVehicleCost } = require('../services/costingService');
+const { postVehicleOtherCostAdjust } = require('../services/ledgerService');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
 
@@ -28,7 +29,8 @@ async function listVehicles(req, res, next) {
       filter.receivedAt = { $lte: new Date(Date.now() - agingDays * 86400000) };
     }
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       filter.$or = [
         { vin: rx },
         { engineNo: rx },
@@ -154,11 +156,15 @@ async function updateVehicle(req, res, next) {
       vehicle.sellingPrice = Number(sellingPrice);
     }
 
+    let otherCostDelta = 0;
     if (otherCost !== undefined) {
       if (isCostRestricted(req.user.role)) {
         throw createError(403, 'สิทธิ์ของท่านไม่สามารถแก้ไขข้อมูลต้นทุนรถได้');
       }
-      vehicle.costSummary.otherCost = Number(otherCost);
+      const prevOther = Number(vehicle.costSummary?.otherCost || 0);
+      const nextOther = Math.max(0, Number(otherCost || 0));
+      otherCostDelta = Math.round((nextOther - prevOther) * 100) / 100;
+      vehicle.costSummary.otherCost = nextOther;
     }
 
     if (docsTracking) {
@@ -173,7 +179,10 @@ async function updateVehicle(req, res, next) {
     }
 
     if (status && ['MANAGEMENT', 'INVENTORY'].includes(req.user.role)) {
-      if (status === 'DELIVERED') {
+      if (vehicle.status === 'DELIVERED' && status !== 'DELIVERED') {
+        throw createError(400, 'ไม่สามารถเปลี่ยนสถานะของรถที่ส่งมอบไปแล้วได้');
+      }
+      if (status === 'DELIVERED' && vehicle.status !== 'DELIVERED') {
         throw createError(400, 'ห้ามเปลี่ยนสถานะเป็น "ส่งมอบแล้ว" โดยตรง กรุณาดำเนินการผ่านใบที่ 4 (ใบส่งมอบรถ)');
       }
       if (status === 'READY_FOR_DELIVERY') {
@@ -189,6 +198,9 @@ async function updateVehicle(req, res, next) {
 
     if (otherCost !== undefined) {
       await recalculateVehicleCost(vehicle._id);
+      if (Math.abs(otherCostDelta) > 0.009) {
+        await postVehicleOtherCostAdjust({ vehicle, delta: otherCostDelta, user: req.user });
+      }
     }
 
     await logAudit({

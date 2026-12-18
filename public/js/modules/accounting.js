@@ -23,6 +23,9 @@ import {
   bindSearchableSelect,
   refreshIcons,
 } from '../utils/ui.js';
+import { renderAccountingCoa } from './accountingCoa.js';
+import { renderInfoTooltip } from '../components/uiKit.js';
+import { renderFinancialReports } from './financialReports.js';
 
 const TH_OFFSET_MS = 7 * 60 * 60 * 1000;
 const OUTFLOW_TYPES = new Set(['PAYMENT_VOUCHER', 'AP_SUPPLIER', 'CREDIT_NOTE']);
@@ -204,12 +207,15 @@ function renderMethodOptions(selected = 'TRANSFER') {
     .join('');
 }
 
-export async function renderAccounting(container, { user, navigate, canSeeCosts = true }) {
+export async function renderAccounting(container, { user, navigate, canSeeCosts = true, routeParams = {} }) {
   const isSales = user.role === 'SALES';
   const isMgmt = user.role === 'MANAGEMENT';
+  const canUseLedger = ['MANAGEMENT', 'ACCOUNTING'].includes(user.role);
   const showFull = !isSales && canSeeCosts !== false;
 
-  let tab = 'docs'; // 'docs' | 'deals_verify' | 'recon' | 'vat_report' | 'profit'
+  const TAB_ALIAS = { verify: 'deals_verify', 'ar-ap': 'docs', ledger: 'coa' };
+  const reqTab = TAB_ALIAS[routeParams.initialTab] || routeParams.initialTab;
+  let tab = reqTab || 'docs'; // 'docs' | 'deals_verify' | 'recon' | 'vat_report' | 'coa' | 'reports' | 'profit'
   let reqSeq = 0;
 
   let docFilter = {
@@ -217,7 +223,7 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
     status: '',
     overdue: '',
     pendingVoid: '',
-    search: '',
+    search: tab === 'docs' && routeParams.search ? routeParams.search : '',
     dateFrom: '',
     dateTo: '',
     page: 1,
@@ -226,7 +232,7 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
   let activeQuickPill = 'ALL';
 
   let dealFilter = {
-    search: '',
+    search: tab === 'deals_verify' && routeParams.search ? routeParams.search : '',
     dealStatus: 'ALL',
     settlementStatus: '',
     invoiceStatus: '',
@@ -726,7 +732,12 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
           { id: 'deals_verify', label: 'ตรวจรับเงินใบที่ 3 & ออก VAT', icon: 'check-square', badgeId: 'acc-tab-badge-deals' },
           { id: 'recon', label: 'กระทบยอดรายวัน', icon: 'scale' },
           { id: 'vat_report', label: 'รายงานภาษีขาย (ภ.พ.30)', icon: 'file-spreadsheet' },
-          { id: 'profit', label: 'กำไรสุทธิรายคัน', icon: 'trending-up' },
+          ...(canUseLedger
+            ? [
+                { id: 'coa', label: 'ผังบัญชี & รายวัน', icon: 'book-open' },
+                { id: 'reports', label: 'งบการเงิน & รายงาน', icon: 'bar-chart-3' },
+              ]
+            : [{ id: 'profit', label: 'กำไรสุทธิรายคัน', icon: 'trending-up' }]),
         ]
       : [{ id: 'docs', label: 'ใบกำกับภาษี / ใบเสร็จรับเงิน', icon: 'file-text' }];
 
@@ -736,13 +747,16 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
       <div class="space-y-4">
         ${renderKpiSection()}
 
-        <div class="inline-flex flex-wrap rounded-xl bg-white border border-slate-200 p-1 gap-1 shadow-sm">
+        <div class="card p-2 flex flex-wrap items-center gap-1">
+          ${showFull ? '<span class="text-[11px] font-bold text-slate-400 uppercase px-2 hidden sm:inline">งานประจำวัน:</span>' : ''}
           ${tabs
-            .map(
-              (t) => `
-            <button type="button" data-acc-tab="${t.id}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition ${
-              tab === t.id ? 'bg-[#1D4ED8] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
-            }">
+            .map((t, idx) => {
+              const showDivider = canUseLedger && t.id === 'coa';
+              return `
+            ${showDivider ? '<span class="h-5 w-px bg-slate-200 mx-1 hidden sm:inline-block"></span><span class="text-[11px] font-bold text-slate-400 uppercase px-2 hidden sm:inline">บัญชี 5 หมวด:</span>' : ''}
+            <button type="button" data-acc-tab="${t.id}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold transition ${
+                tab === t.id ? (['coa', 'reports'].includes(t.id) ? 'bg-[#0F172A] text-white' : 'bg-[#1D4ED8] text-white shadow-sm') : 'text-slate-600 hover:bg-slate-100'
+              }">
               <i data-lucide="${t.icon}" class="w-4 h-4"></i>
               <span>${t.label}</span>
               ${
@@ -753,8 +767,8 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
                   : ''
               }
             </button>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
 
@@ -1068,6 +1082,10 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
         await loadReconTab(seq, resultsBox);
       } else if (tab === 'vat_report') {
         await loadVatReportTab(seq, resultsBox);
+      } else if (tab === 'coa' && canUseLedger) {
+        await renderAccountingCoa(resultsBox, { onChanged: refreshTopSummary });
+      } else if (tab === 'reports' && canUseLedger) {
+        await renderFinancialReports(resultsBox);
       } else if (tab === 'profit') {
         await loadProfitTab(seq, resultsBox);
       }
@@ -2132,7 +2150,7 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
                 </select>
               </div>
               <div>
-                <label class="form-label">โหมดภาษี VAT</label>
+                <label class="form-label">โหมดภาษี VAT ${renderInfoTooltip('รวม VAT 7%: ราคารวมภาษีแล้ว (หาร 1.07) • แยก VAT 7%: บวกภาษีเพิ่ม 7% • รถมือ 2 (ส่วนต่าง): คิด VAT 7% เฉพาะกำไรส่วนต่างจากราคาซื้อเข้า • ไม่มี VAT: ไม่คิดภาษี')}</label>
                 <select name="vatMode" id="nc-vat-mode" class="input-field">
                   <option value="INCLUSIVE" ${initialVat === 'INCLUSIVE' ? 'selected' : ''}>รวม VAT 7% (Inclusive)</option>
                   <option value="EXCLUSIVE" ${initialVat === 'EXCLUSIVE' ? 'selected' : ''}>แยก VAT 7% (Exclusive)</option>
@@ -2810,6 +2828,7 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
       const rem = Math.max(0, round2(Number(d.grandTotal || 0) - Number(d.paidAmount || 0)));
       const verb = getSettleVerb(d.docType);
       const isAp = d.docType === 'AP_SUPPLIER';
+      const isArFin = d.docType === 'AR_FINANCE';
 
       openModal({
         title: `บันทึก${verb} — ${d.docNo}`,
@@ -2846,6 +2865,24 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
               <div><label class="form-label">เลขอ้างอิงสลิป / เช็ค</label><input name="referenceNo" class="input-field" /></div>
               <div><label class="form-label">หมายเหตุ</label><input name="note" class="input-field" /></div>
             </div>
+            ${
+              isArFin && canUseLedger
+                ? `<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                     <label class="form-label text-emerald-800">ค่าคอม / ค่าจัดไฟแนนซ์ที่โอนมาพร้อมกัน (บาท — บัญชี 4201)</label>
+                     <input type="number" name="commissionAmount" value="0" min="0" step="0.01" class="input-field tabular-nums bg-white" />
+                     <div class="text-[11px] text-emerald-700">หากไฟแนนซ์โอนค่าคอมแยกงวด สามารถปล่อย 0 แล้วบันทึกภายหลังได้ที่แท็บผังบัญชี &amp; รายวัน</div>
+                   </div>`
+                : ''
+            }
+            ${
+              isAp && canUseLedger
+                ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                     <label class="form-label text-amber-800">ภาษีหัก ณ ที่จ่าย (WHT — บาท — บัญชี 2302)</label>
+                     <input type="number" name="whtAmount" value="0" min="0" step="0.01" class="input-field tabular-nums bg-white" />
+                     <div class="text-[11px] text-amber-700">ยอดจ่ายเงินสด/โอนจริงจะถูกหักออกด้วย WHT (หากไม่มีให้ปล่อย 0)</div>
+                   </div>`
+                : ''
+            }
             <div>
               <label class="form-label">แนบสลิปหลักฐานชำระเงิน (ถ้ามี)</label>
               <input type="file" id="stl-slip" accept="image/*,application/pdf" class="input-field text-xs py-1.5" />
@@ -2907,6 +2944,8 @@ export async function renderAccounting(container, { user, navigate, canSeeCosts 
                 referenceNo: fd.get('referenceNo'),
                 note: fd.get('note'),
                 slipFileId,
+                commissionAmount: Number(fd.get('commissionAmount') || 0),
+                whtAmount: Number(fd.get('whtAmount') || 0),
                 createPaymentVoucher: fd.get('createPaymentVoucher') === 'on',
               });
               toast(r.message);

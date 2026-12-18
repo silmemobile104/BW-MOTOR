@@ -17,7 +17,7 @@ function getDriveCredentials() {
         'https://developers.google.com/oauthplayground'
       ).trim(),
     rootFolderName: (process.env.GOOGLE_DRIVE_ROOT_FOLDER_NAME || 'BW_MOTOR').trim() || 'BW_MOTOR',
-    rootFolderId: (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || '').trim(),
+    rootFolderId: (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || process.env.GOOGLE_DRIVE_FOLDER_ID || '').trim(),
   };
 }
 
@@ -139,6 +139,10 @@ function buildFolderSegments(category = 'General', entityKey = '', subFolder = '
       break;
     case 'ACCOUNTING':
       segments = [root, 'การเงินและบัญชี', entityKey || yyyyMm];
+      break;
+    case 'ACCOUNTING_JV':
+    case 'JV':
+      segments = [root, 'Accounting', 'JV', entityKey || yyyyMm];
       break;
     default:
       segments = [root, 'เอกสารทั่วไป', yyyyMm];

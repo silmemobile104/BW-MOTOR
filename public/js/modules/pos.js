@@ -8,8 +8,24 @@ import {
 } from '../utils/format.js';
 import { toast, bindLiveSearch, refreshIcons } from '../utils/ui.js';
 import { openCustomerFormModal } from '../utils/smartcard.js';
+import { renderStatusPills } from '../components/tableKit.js';
+import { renderEmptyState } from '../components/uiKit.js';
 
-export async function renderPos(container) {
+function calcVatPreview(amount, vatMode) {
+  const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const amt = r2(amount);
+  if (vatMode === 'EXCLUSIVE') {
+    const vat = r2(amt * 0.07);
+    return { subtotal: amt, vatAmount: vat, grandTotal: r2(amt + vat) };
+  }
+  if (vatMode === 'INCLUSIVE') {
+    const sub = r2(amt / 1.07);
+    return { subtotal: sub, vatAmount: r2(amt - sub), grandTotal: amt };
+  }
+  return { subtotal: amt, vatAmount: 0, grandTotal: amt };
+}
+
+export async function renderPos(container, { routeParams = {} } = {}) {
   const [prodRes, custRes] = await Promise.all([
     api.get('/api/products', { limit: 500 }),
     api.get('/api/customers', { limit: 200 }),
@@ -18,31 +34,38 @@ export async function renderPos(container) {
   let products = prodRes.data || [];
   let customers = custRes.data || [];
   let selectedCustomerId = '';
+  let paymentMethod = 'CASH';
+  let vatMode = 'INCLUSIVE';
+  let cashReceived = '';
   let cart = [];
   let filterCat = '';
   let stockFilter = products.some((p) => p.sellableQty > 0) ? 'IN_STOCK' : 'ALL';
-  let search = '';
+  let search = routeParams.search || '';
+
+  const CAT_PILLS = [
+    { value: '', label: 'ทั้งหมด' },
+    { value: 'ACCESSORY', label: 'ชุดแต่ง' },
+    { value: 'PART', label: 'อะไหล่ทั่วไป' },
+    { value: 'CARE', label: 'ดูแลรถ / น้ำมัน' },
+  ];
 
   container.innerHTML = `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <!-- Left: Product Catalog -->
       <div class="lg:col-span-7 space-y-3">
-        <div class="card p-3.5 flex flex-wrap items-center gap-2">
-          <input id="pos-search" type="search" value="${escapeHtml(search)}" placeholder="ค้นหา SKU / ชื่อชุดแต่ง / อะไหล่ / รุ่นรถ..." class="input-field flex-1 min-w-[180px]" />
-          <select id="pos-cat" class="input-field w-40">
-            <option value="">ทุกหมวดหมู่</option>
-            <option value="ACCESSORY">ชุดแต่ง</option>
-            <option value="PART">อะไหล่ทั่วไป</option>
-            <option value="CARE">ผลิตภัณฑ์ดูแลรถ</option>
-          </select>
-          <div class="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-xs font-semibold shrink-0">
-            <button type="button" data-pos-stock="IN_STOCK" class="px-2.5 py-1.5 rounded-md transition">
-              พร้อมขาย (<span id="pos-cnt-in" class="tabular-nums">0</span>)
-            </button>
-            <button type="button" data-pos-stock="ALL" class="px-2.5 py-1.5 rounded-md transition">
-              ทั้งหมด (<span id="pos-cnt-all" class="tabular-nums">0</span>)
-            </button>
+        <div class="card p-3.5 space-y-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="pos-search" type="search" value="${escapeHtml(search)}" placeholder="ค้นหาหรือสแกน SKU / ชื่อสินค้า / รุ่นรถ..." class="input-field flex-1 min-w-[180px]" />
+            <div class="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-xs font-semibold shrink-0">
+              <button type="button" data-pos-stock="IN_STOCK" class="px-2.5 py-1.5 rounded-md transition">
+                พร้อมขาย (<span id="pos-cnt-in" class="tabular-nums">0</span>)
+              </button>
+              <button type="button" data-pos-stock="ALL" class="px-2.5 py-1.5 rounded-md transition">
+                ทั้งหมด (<span id="pos-cnt-all" class="tabular-nums">0</span>)
+              </button>
+            </div>
           </div>
+          <div id="pos-cat-pills">${renderStatusPills(CAT_PILLS, filterCat, 'data-pos-cat')}</div>
         </div>
         <div id="pos-catalog" class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[68vh] overflow-y-auto pr-1"></div>
       </div>
@@ -136,7 +159,10 @@ export async function renderPos(container) {
   }
 
   function renderCart() {
-    const total = cart.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+    const rawTotal = cart.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+    const vat = calcVatPreview(rawTotal, vatMode);
+    const recvNum = cashReceived === '' ? null : Number(cashReceived);
+    const changeAmt = recvNum !== null && !Number.isNaN(recvNum) ? recvNum - vat.grandTotal : null;
 
     cartPanel.innerHTML = `
       <div class="bg-[#0F172A] text-white px-5 py-3.5 flex items-center justify-between">
@@ -169,7 +195,7 @@ export async function renderPos(container) {
           `
                   )
                   .join('')
-              : `<div class="py-10 text-center text-sm text-slate-400">คลิกเลือกสินค้าทางซ้ายเพื่อเพิ่มลงตะกร้า</div>`
+              : renderEmptyState({ icon: 'shopping-cart', title: 'ตะกร้ายังว่าง', subtitle: 'คลิกเลือกสินค้าทางซ้ายเพื่อเพิ่มลงตะกร้า', compact: true })
           }
         </div>
 
@@ -191,31 +217,64 @@ export async function renderPos(container) {
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label class="form-label">ช่องทางชำระเงิน</label>
-              <select name="paymentMethod" class="input-field">
-                <option value="CASH">เงินสด</option>
-                <option value="QR">สแกน QR PromptPay</option>
-                <option value="TRANSFER">โอนเงินธนาคาร</option>
-                <option value="CARD">บัตรเครดิต/เดบิต</option>
+              <select name="paymentMethod" id="pos-pay-method" class="input-field">
+                <option value="CASH" ${paymentMethod === 'CASH' ? 'selected' : ''}>เงินสด</option>
+                <option value="QR" ${paymentMethod === 'QR' ? 'selected' : ''}>สแกน QR PromptPay</option>
+                <option value="TRANSFER" ${paymentMethod === 'TRANSFER' ? 'selected' : ''}>โอนเงินธนาคาร</option>
+                <option value="CARD" ${paymentMethod === 'CARD' ? 'selected' : ''}>บัตรเครดิต/เดบิต</option>
               </select>
             </div>
             <div>
               <label class="form-label">โหมดภาษี VAT</label>
-              <select name="vatMode" class="input-field">
-                <option value="INCLUSIVE">รวม VAT 7% แล้ว</option>
-                <option value="EXCLUSIVE">บวก VAT 7% เพิ่ม</option>
-                <option value="NO_VAT">ไม่มี VAT</option>
+              <select name="vatMode" id="pos-vat-mode" class="input-field">
+                <option value="INCLUSIVE" ${vatMode === 'INCLUSIVE' ? 'selected' : ''}>รวม VAT 7% แล้ว</option>
+                <option value="EXCLUSIVE" ${vatMode === 'EXCLUSIVE' ? 'selected' : ''}>บวก VAT 7% เพิ่ม</option>
+                <option value="NO_VAT" ${vatMode === 'NO_VAT' ? 'selected' : ''}>ไม่มี VAT</option>
               </select>
             </div>
           </div>
 
-          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-            <span class="font-semibold text-slate-700">ยอดรวมสุทธิ</span>
-            <span class="font-display text-2xl font-bold text-[#1D4ED8] tabular-nums">฿${fmtMoney(total)}</span>
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            ${
+              vatMode !== 'NO_VAT'
+                ? `<div class="flex justify-between text-xs text-slate-500"><span>มูลค่าก่อน VAT</span><span class="tabular-nums">฿${fmtMoney(vat.subtotal)}</span></div>
+                   <div class="flex justify-between text-xs text-slate-500"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="tabular-nums">฿${fmtMoney(vat.vatAmount)}</span></div>`
+                : ''
+            }
+            <div class="flex items-center justify-between pt-1 ${vatMode !== 'NO_VAT' ? 'border-t border-slate-200' : ''}">
+              <span class="font-semibold text-slate-700">ยอดรวมสุทธิ</span>
+              <span class="font-display text-2xl font-bold text-[#1D4ED8] tabular-nums">฿${fmtMoney(vat.grandTotal)}</span>
+            </div>
           </div>
+
+          ${
+            paymentMethod === 'CASH' && cart.length
+              ? `<div class="p-3 rounded-xl bg-blue-50/40 border border-blue-100 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="pos-cash-recv" class="text-xs font-semibold text-slate-700">รับเงินสด (บาท)</label>
+                    <div class="flex gap-1">
+                      <button type="button" data-quick-cash="EXACT" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-semibold hover:bg-blue-50">พอดี</button>
+                      <button type="button" data-quick-cash="100" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-semibold hover:bg-blue-50">฿100</button>
+                      <button type="button" data-quick-cash="500" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-semibold hover:bg-blue-50">฿500</button>
+                      <button type="button" data-quick-cash="1000" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-semibold hover:bg-blue-50">฿1,000</button>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <input type="number" id="pos-cash-recv" min="0" step="1" value="${escapeHtml(String(cashReceived))}" placeholder="${fmtMoney(vat.grandTotal)}" class="input-field tabular-nums font-semibold" />
+                    <div class="text-right shrink-0 min-w-[110px]">
+                      <div class="text-[11px] text-slate-500">เงินทอน</div>
+                      <div id="pos-change-val" class="font-display font-bold tabular-nums text-base ${
+                        changeAmt === null ? 'text-slate-400' : changeAmt < 0 ? 'text-rose-600' : 'text-emerald-700'
+                      }">${changeAmt === null ? '-' : changeAmt < 0 ? `ขาด ฿${fmtMoney(Math.abs(changeAmt))}` : `฿${fmtMoney(changeAmt)}`}</div>
+                    </div>
+                  </div>
+                </div>`
+              : ''
+          }
 
           <div class="flex gap-2">
             <button type="button" id="pos-clear" class="btn-secondary">ล้างตะกร้า</button>
-            <button type="submit" ${!cart.length ? 'disabled' : ''} class="btn-emerald flex-1 py-2.5">
+            <button type="submit" ${!cart.length ? 'disabled' : ''} class="btn-primary flex-1 py-2.5">
               <i data-lucide="receipt" class="w-4 h-4"></i> ชำระเงิน &amp; ออกใบเสร็จ A4
             </button>
           </div>
@@ -225,6 +284,31 @@ export async function renderPos(container) {
 
     cartPanel.querySelector('#pos-customer')?.addEventListener('change', (e) => {
       selectedCustomerId = e.target.value;
+    });
+    cartPanel.querySelector('#pos-pay-method')?.addEventListener('change', (e) => {
+      paymentMethod = e.target.value;
+      renderCart();
+    });
+    cartPanel.querySelector('#pos-vat-mode')?.addEventListener('change', (e) => {
+      vatMode = e.target.value;
+      renderCart();
+    });
+    cartPanel.querySelector('#pos-cash-recv')?.addEventListener('input', (e) => {
+      cashReceived = e.target.value;
+      const valEl = cartPanel.querySelector('#pos-change-val');
+      if (!valEl) return;
+      const n = cashReceived === '' ? null : Number(cashReceived);
+      const diff = n !== null && !Number.isNaN(n) ? n - vat.grandTotal : null;
+      valEl.textContent = diff === null ? '-' : diff < 0 ? `ขาด ฿${fmtMoney(Math.abs(diff))}` : `฿${fmtMoney(diff)}`;
+      valEl.className = `font-display font-bold tabular-nums text-base ${
+        diff === null ? 'text-slate-400' : diff < 0 ? 'text-rose-600' : 'text-emerald-700'
+      }`;
+    });
+    cartPanel.querySelectorAll('[data-quick-cash]').forEach((b) => {
+      b.onclick = () => {
+        cashReceived = b.dataset.quickCash === 'EXACT' ? String(vat.grandTotal) : b.dataset.quickCash;
+        renderCart();
+      };
     });
 
     cartPanel.querySelector('#pos-quick-add-cust')?.addEventListener('click', () => {
@@ -278,6 +362,7 @@ export async function renderPos(container) {
         openPrintWindow('TAX_INVOICE', r.data._id);
         cart = [];
         selectedCustomerId = '';
+        cashReceived = '';
         const refreshed = await api.get('/api/products', { limit: 500 });
         products = refreshed.data || [];
         renderCatalog();
@@ -298,10 +383,17 @@ export async function renderPos(container) {
     },
     100
   );
-  container.querySelector('#pos-cat').addEventListener('change', (e) => {
-    filterCat = e.target.value;
-    renderCatalog();
-  });
+  function syncCatPills() {
+    container.querySelector('#pos-cat-pills').innerHTML = renderStatusPills(CAT_PILLS, filterCat, 'data-pos-cat');
+    container.querySelectorAll('[data-pos-cat]').forEach((b) => {
+      b.onclick = () => {
+        filterCat = b.dataset.posCat;
+        syncCatPills();
+        renderCatalog();
+      };
+    });
+  }
+  syncCatPills();
   container.querySelectorAll('[data-pos-stock]').forEach((btn) => {
     btn.addEventListener('click', () => {
       stockFilter = btn.dataset.posStock;

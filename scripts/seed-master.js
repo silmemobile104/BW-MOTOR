@@ -19,7 +19,11 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { connectDB } = require('../src/config/db');
-const { DEFAULT_SHOP_PROFILE } = require('../src/config/constants');
+const { DEFAULT_SHOP_PROFILE, ROLE_LIST } = require('../src/config/constants');
+const { ensureDefaultAccounts } = require('../src/services/ledgerService');
+const { DEFAULT_ROLE_MENUS } = require('../src/services/permissionService');
+const { ensureDefaultServiceCatalog } = require('../src/controllers/serviceCatalogController');
+const RolePermission = require('../src/models/RolePermission');
 
 const Setting = require('../src/models/Setting');
 const User = require('../src/models/User');
@@ -3019,6 +3023,16 @@ async function seedMaster() {
     { upsert: true, new: true }
   );
   console.log('[Seed Master] 1/6 ตรวจสอบและตั้งค่าข้อมูลร้าน (SHOP_PROFILE) เรียบร้อย');
+  await ensureDefaultAccounts();
+  await ensureDefaultServiceCatalog();
+  for (const role of ROLE_LIST) {
+    await RolePermission.updateOne(
+      { role },
+      { $setOnInsert: { role, menus: DEFAULT_ROLE_MENUS[role] || [] } },
+      { upsert: true }
+    );
+  }
+  console.log('[Seed Master] ตรวจสอบและสร้างผังบัญชี 5 หมวด (31 บัญชี), สิทธิ์ 7 ฝ่าย และแค็ตตาล็อกบริการเรียบร้อย');
 
   // 2. บัญชีพนักงาน 6 ฝ่าย (ไม่เขียนทับบัญชีที่มีอยู่แล้ว)
   const passwordHash = await bcrypt.hash('123456', 10);
@@ -3030,7 +3044,7 @@ async function seedMaster() {
       usersCreated += 1;
     }
   }
-  console.log(`[Seed Master] 2/6 บัญชีพนักงาน 6 ฝ่ายพร้อมใช้งาน (สร้างใหม่ ${usersCreated} บัญชี, รหัสผ่านเริ่มต้น: 123456)`);
+  console.log(`[Seed Master] 2/6 บัญชีพนักงาน 7 ฝ่ายพร้อมใช้งาน (สร้างใหม่ ${usersCreated} บัญชี, รหัสผ่านเริ่มต้น: 123456)`);
 
   // 3. ข้อมูลรุ่นรถจักรยานยนต์ Honda & Yamaha
   let modelsInserted = 0;

@@ -2,7 +2,7 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { connectDB } = require('../src/config/db');
-const { DEFAULT_SHOP_PROFILE } = require('../src/config/constants');
+const { DEFAULT_SHOP_PROFILE, ROLE_LIST } = require('../src/config/constants');
 
 const User = require('../src/models/User');
 const Setting = require('../src/models/Setting');
@@ -21,6 +21,10 @@ const StockMovement = require('../src/models/StockMovement');
 const AuditLog = require('../src/models/AuditLog');
 const { generateDocNo } = require('../src/utils/counter');
 const { calculateFinance, calculateVAT } = require('../src/utils/finance');
+const RolePermission = require('../src/models/RolePermission');
+const { ensureDefaultAccounts } = require('../src/services/ledgerService');
+const { DEFAULT_ROLE_MENUS } = require('../src/services/permissionService');
+const { ensureDefaultServiceCatalog } = require('../src/controllers/serviceCatalogController');
 
 async function seed() {
   await connectDB();
@@ -32,6 +36,17 @@ async function seed() {
     { $setOnInsert: { key: 'SHOP_PROFILE', ...DEFAULT_SHOP_PROFILE } },
     { upsert: true, new: true }
   );
+
+  // 1b. Standard 5-Category Chart of Accounts, Role Permissions & Service Catalog (Idempotent)
+  await ensureDefaultAccounts();
+  await ensureDefaultServiceCatalog();
+  for (const role of ROLE_LIST) {
+    await RolePermission.updateOne(
+      { role },
+      { $setOnInsert: { role, menus: DEFAULT_ROLE_MENUS[role] || [] } },
+      { upsert: true }
+    );
+  }
 
   // 2. Users (7 Roles)
   const passwordHash = await bcrypt.hash('123456', 10);

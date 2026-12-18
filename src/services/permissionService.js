@@ -79,7 +79,14 @@ const MENU_DEFINITIONS = [
     id: 'accounting',
     section: 'บัญชีและการตั้งค่าระบบ',
     label: 'บัญชี & ภาษี (VAT / AR / AP)',
-    description: 'ยืนยันรับเงินใบที่ 3, ใบกำกับภาษี VAT 7%, ใบสำคัญจ่าย PV, ลูกหนี้ไฟแนนซ์ และกำไรรายคัน',
+    description: 'ยืนยันรับเงินใบที่ 3, ใบกำกับภาษี VAT 7%, ใบสำคัญจ่าย PV, ลูกหนี้ไฟแนนซ์, ผังบัญชี 5 หมวด และสมุดรายวัน',
+  },
+  {
+    id: 'financial-reports',
+    section: 'บัญชีและการตั้งค่าระบบ',
+    label: 'งบการเงิน & รายงานบริหาร',
+    description: 'งบกำไรขาดทุน (P&L), งบดุลย่อ, รายงานรถค้าง/เงินจม, กำไรรายคัน, ไฟแนนซ์ค้างรับ และเงินถอนเจ้าของ',
+    financeOnly: true,
   },
   {
     id: 'masters',
@@ -114,6 +121,7 @@ const VALID_MENU_SET = new Set(ALL_MENU_IDS);
 // Safety locks: prevent Management from locking themselves out or escalating non-management to edit RBAC
 const LOCKED_MANAGEMENT_MENUS = ['dashboard', 'members', 'masters', 'employees', 'permissions'];
 const MANAGEMENT_ONLY_MENUS = ['permissions'];
+const FINANCE_ONLY_MENUS = ['financial-reports'];
 
 const DEFAULT_ROLE_MENUS = {
   [ROLES.MANAGEMENT]: [...ALL_MENU_IDS],
@@ -121,7 +129,7 @@ const DEFAULT_ROLE_MENUS = {
   [ROLES.INSPECTION]: ['dashboard', 'inspection', 'vehicles', 'inventory', 'deliveries', 'service-jobs', 'part-requisitions'],
   [ROLES.INVENTORY]: ['dashboard', 'purchasing', 'inspection', 'vehicles', 'inventory', 'service-jobs', 'part-requisitions'],
   [ROLES.SALES]: ['dashboard', 'purchasing', 'vehicles', 'inventory', 'sales', 'pos', 'deliveries', 'service-jobs', 'members', 'masters'],
-  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'part-requisitions', 'members', 'accounting', 'masters', 'audit-logs'],
+  [ROLES.ACCOUNTING]: ['dashboard', 'inspection', 'vehicles', 'sales', 'pos', 'deliveries', 'service-jobs', 'part-requisitions', 'members', 'accounting', 'financial-reports', 'masters', 'audit-logs'],
   [ROLES.MECHANIC]: ['dashboard', 'service-jobs', 'part-requisitions', 'inspection', 'members'],
 };
 
@@ -141,6 +149,7 @@ function sanitizeRoleMenus(role, menusInput) {
   for (const id of raw) {
     if (!VALID_MENU_SET.has(id)) continue;
     if (role !== ROLES.MANAGEMENT && MANAGEMENT_ONLY_MENUS.includes(id)) continue;
+    if (![ROLES.MANAGEMENT, ROLES.ACCOUNTING].includes(role) && FINANCE_ONLY_MENUS.includes(id)) continue;
     chosen.add(id);
   }
 
@@ -251,6 +260,7 @@ function getPermissionMetadata() {
     defaults: cloneDefaultMatrix(),
     lockedManagementMenus: LOCKED_MANAGEMENT_MENUS,
     managementOnlyMenus: MANAGEMENT_ONLY_MENUS,
+    financeOnlyMenus: FINANCE_ONLY_MENUS,
     costRestrictedRoles: COST_RESTRICTED_ROLES,
   };
 }
@@ -261,6 +271,7 @@ module.exports = {
   DEFAULT_ROLE_MENUS,
   LOCKED_MANAGEMENT_MENUS,
   MANAGEMENT_ONLY_MENUS,
+  FINANCE_ONLY_MENUS,
   sanitizeRoleMenus,
   getPermissionsMatrix,
   getAllowedMenusForRole,

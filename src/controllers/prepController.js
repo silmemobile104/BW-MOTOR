@@ -8,6 +8,12 @@ const StockMovement = require('../models/StockMovement');
 const { generateDocNo } = require('../utils/counter');
 const { sanitizeForRole } = require('../utils/sanitize');
 const { recalculateVehicleCost } = require('../services/costingService');
+const {
+  postPrepDirectPartIssue,
+  postPrepLaborAdd,
+  voidEntriesByKeys,
+  voidPrepLaborEntries,
+} = require('../services/ledgerService');
 const { round2 } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
@@ -40,7 +46,8 @@ async function listPreps(req, res, next) {
     if (prepType) filter.prepType = prepType;
     if (vehicleId) filter.vehicleId = vehicleId;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       const matchedVehicles = await Vehicle.find({
         $or: [{ vin: rx }, { licensePlate: rx }, { 'modelSnapshot.modelName': rx }],
       })
@@ -185,6 +192,9 @@ async function issuePartToPrep(req, res, next) {
 
     const prep = await VehiclePrep.findById(req.params.id);
     if (!prep) throw createError(404, 'ไม่พบใบตรวจรับและเตรียมรถ');
+    if (prep.qcStatus === 'QC_PASSED') {
+      throw createError(400, 'ใบเตรียมรถ (ใบที่ 2) นี้ผ่าน QC แล้ว ไม่สามารถเบิกอะไหล่เพิ่มได้');
+    }
 
     const product = await Product.findById(productId);
     if (!product) throw createError(404, 'ไม่พบอะไหล่/ชุดแต่งในคลัง');
@@ -230,6 +240,11 @@ async function issuePartToPrep(req, res, next) {
 
     // HARD LOCK #1: Automatically recalculate vehicle unit cost!
     await recalculateVehicleCost(prep.vehicleId);
+
+    const pushedPart = prep.issuedParts[prep.issuedParts.length - 1];
+    if (pushedPart) {
+      await postPrepDirectPartIssue({ prep, part: pushedPart, user: req.user });
+    }
 
     await logAudit({
       user: req.user,
@@ -300,6 +315,20 @@ async function updatePrepLaborCost(req, res, next) {
 
     const updatedVehicle = await recalculateVehicleCost(prep.vehicleId);
     await prep.populate('externalLaborItems.recordedBy', 'fullName');
+
+    await voidPrepLaborEntries(prep._id, {
+      reason: `แก้ไขยอดรวมค่าแรงภายนอก ${prep.docNo}`,
+      user: req.user,
+    });
+    if (prep.externalLaborItems.length > 0) {
+      await postPrepLaborAdd({
+        prep,
+        laborItem: prep.externalLaborItems[0],
+        creditAccountCode: req.body.creditAccountCode || '2102',
+        vehicleStatus: updatedVehicle?.status || '',
+        user: req.user,
+      });
+    }
 
     await logAudit({
       user: req.user,
@@ -373,6 +402,17 @@ async function addPrepLaborItem(req, res, next) {
       },
     });
 
+    const addedLabor = prep.externalLaborItems[prep.externalLaborItems.length - 1];
+    if (addedLabor) {
+      await postPrepLaborAdd({
+        prep,
+        laborItem: addedLabor,
+        creditAccountCode: req.body.creditAccountCode || '2102',
+        vehicleStatus: updatedVehicle?.status || '',
+        user: req.user,
+      });
+    }
+
     res.status(201).json({
       success: true,
       message: `เพิ่ม "${description}" (฿${amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) เข้าต้นทุนรถเรียบร้อยแล้ว`,
@@ -432,6 +472,13 @@ async function deletePrepLaborItem(req, res, next) {
         vehicleTotalCost: updatedVehicle?.costSummary?.totalCost,
       },
     });
+
+    if (itemId !== 'legacy') {
+      await voidEntriesByKeys([`PREP_LABOR_ADD:${prep._id}:${itemId}`], {
+        reason: `ลบรายการค่าแรง ${removed.description} (${prep.docNo})`,
+        user: req.user,
+      });
+    }
 
     res.json({
       success: true,

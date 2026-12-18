@@ -48,11 +48,15 @@ async function getFile(req, res, next) {
   }
 }
 
-async function storageStatus(req, res) {
-  return res.json({
-    success: true,
-    data: getDriveStatus(),
-  });
+function storageStatus(req, res, next) {
+  try {
+    return res.json({
+      success: true,
+      data: getDriveStatus(),
+    });
+  } catch (err) {
+    return next(err);
+  }
 }
 
 module.exports = { uploadFiles, getFile, storageStatus };

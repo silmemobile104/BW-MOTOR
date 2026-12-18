@@ -726,7 +726,7 @@ export async function openRequisitionDetailModal(reqId, { user, onChanged = null
   refreshIcons();
 }
 
-export async function renderPartRequisitions(container, { user }) {
+export async function renderPartRequisitions(container, { user, onBadgesUpdated } = {}) {
   const canCreate = ['MANAGEMENT', 'MECHANIC', 'INSPECTION', 'INVENTORY'].includes(user.role);
   const canIssue = ['MANAGEMENT', 'INVENTORY'].includes(user.role);
   const state = {
@@ -831,6 +831,9 @@ export async function renderPartRequisitions(container, { user }) {
 
     const rows = res.data || [];
     const sum = res.summary || {};
+    if (typeof onBadgesUpdated === 'function') {
+      onBadgesUpdated({ partRequisitions: sum.pending || 0 });
+    }
     container.querySelector('#pr-kpi-pending').textContent = fmtInt(sum.pending || 0);
     container.querySelector('#pr-kpi-issued').textContent = fmtInt(sum.issued || 0);
     container.querySelector('#pr-kpi-rejected').textContent = fmtInt(sum.rejected || 0);
@@ -903,7 +906,7 @@ export async function renderPartRequisitions(container, { user }) {
                   <td class="text-right whitespace-nowrap">
                     <div class="inline-flex items-center gap-1">
                       <button type="button" data-open-req="${r._id}" class="${
-                        canIssue && isPending ? 'btn-emerald' : 'btn-secondary'
+                        canIssue && isPending ? 'btn-primary' : 'btn-secondary'
                       } btn-sm">${canIssue && isPending ? 'ตรวจ & จ่ายอะไหล่' : 'เปิดดู'}</button>
                       <button type="button" data-print-req="${r._id}" class="btn-secondary btn-sm" title="พิมพ์ใบเบิก A4">
                         <i data-lucide="printer" class="w-3.5 h-3.5"></i>

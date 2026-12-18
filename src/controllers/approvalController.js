@@ -5,6 +5,7 @@ const Product = require('../models/Product');
 const AccountingDoc = require('../models/AccountingDoc');
 const { ensureCanVoidDoc, applyVoidSideEffects } = require('./accountingController');
 const { refreshDealCostingSnapshot } = require('../services/costingService');
+const { postStockAuditAdjust } = require('../services/ledgerService');
 const { calculateFinance } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
 const { createError } = require('../middlewares/errorHandler');
@@ -196,6 +197,7 @@ async function decideStockAdjustApproval(req, res, next) {
       }
       product[field] += mv.qtyChange;
       await product.save();
+      await postStockAuditAdjust({ movement: mv, product, user: req.user });
     } else {
       mv.rejectionReason = note;
     }

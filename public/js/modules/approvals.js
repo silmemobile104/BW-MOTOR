@@ -10,11 +10,16 @@ import {
   openPrintWindow,
 } from '../utils/format.js';
 import { toast, openModal, refreshIcons } from '../utils/ui.js';
+import { renderEmptyState } from '../components/uiKit.js';
+import { renderVehicleLink } from '../components/tableKit.js';
 
-export async function renderApprovals(container) {
+export async function renderApprovals(container, { onBadgesUpdated } = {}) {
   async function load() {
     const res = await api.get('/api/approvals');
     const { purchases, discounts, stockAdjusts, voidRequests, totalPending } = res.data;
+    if (typeof onBadgesUpdated === 'function') {
+      onBadgesUpdated({ approvals: totalPending });
+    }
 
     container.innerHTML = `
       <div class="space-y-6">
@@ -75,13 +80,13 @@ export async function renderApprovals(container) {
                     <td class="text-xs text-slate-600">${escapeHtml(p.createdBy?.fullName || '-')}</td>
                     <td class="text-right whitespace-nowrap space-x-1">
                       <button type="button" data-print-apr="${p._id}" class="btn-secondary btn-sm">พิมพ์ A4</button>
-                      <button type="button" data-decide-purchase="${p._id}" data-docno="${escapeHtml(p.docNo)}" data-price="${p.totalAmount}" data-type="${p.docType}" class="btn-primary btn-sm">พิจารณาอนุมัติ</button>
+                      <button type="button" data-decide-purchase="${p._id}" data-docno="${escapeHtml(p.docNo)}" data-price="${p.totalAmount}" data-recon="${p.estimatedReconCost || 0}" data-sell="${p.vehicleInfo?.expectedSellingPrice || 0}" data-type="${p.docType}" class="btn-primary btn-sm">พิจารณาอนุมัติ</button>
                     </td>
                   </tr>
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="7" class="text-center py-6 text-slate-400">ไม่มีใบประเมินหรือใบสั่งซื้อรออนุมัติ</td></tr>`
+                    : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'check-circle-2', title: 'ไม่มีใบประเมินหรือ PO รออนุมัติ', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -115,22 +120,22 @@ export async function renderApprovals(container) {
                   <tr>
                     <td class="font-semibold text-[#1D4ED8] tabular-nums">${escapeHtml(deal.docNo)}</td>
                     <td>
-                      <div class="font-semibold">${escapeHtml(deal.customerId?.fullName)}</div>
-                      <div class="text-xs text-slate-500">${escapeHtml(deal.vehicleId?.brand)} ${escapeHtml(deal.vehicleId?.modelSnapshot?.modelName)}</div>
+                      <div class="font-semibold text-slate-900">${escapeHtml(deal.customerId?.fullName)}</div>
+                      ${deal.vehicleId ? renderVehicleLink(deal.vehicleId, { showCondition: false }) : ''}
                     </td>
                     <td class="text-sm text-slate-700">${escapeHtml(deal.discountReason || '-')}</td>
                     <td class="text-right tabular-nums">฿${fmtMoney(deal.vehiclePrice)}</td>
                     <td class="text-right tabular-nums font-bold text-rose-700">-฿${fmtMoney(deal.discountAmount)}</td>
                     <td class="text-right tabular-nums font-bold text-emerald-700">฿${fmtMoney(deal.costingSnapshot?.netProfit)}</td>
                     <td class="text-right whitespace-nowrap space-x-1">
-                      <button type="button" data-approve-discount="${deal._id}" data-decision="APPROVED" class="btn-emerald btn-sm">อนุมัติ</button>
-                      <button type="button" data-approve-discount="${deal._id}" data-decision="REJECTED" class="btn-rose btn-sm">ไม่อนุมัติ</button>
+                      <button type="button" data-approve-discount="${deal._id}" data-decision="APPROVED" class="btn-primary btn-sm">อนุมัติ</button>
+                      <button type="button" data-approve-discount="${deal._id}" data-decision="REJECTED" class="btn-outline-danger btn-sm">ไม่อนุมัติ</button>
                     </td>
                   </tr>
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="7" class="text-center py-6 text-slate-400">ไม่มีรายการขอส่วนลดรออนุมัติ</td></tr>`
+                    : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'check-circle-2', title: 'ไม่มีรายการขอส่วนลดรออนุมัติ', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -174,14 +179,14 @@ export async function renderApprovals(container) {
                     <td class="text-xs text-slate-700 max-w-xs">${escapeHtml(m.note)}</td>
                     <td class="text-xs text-slate-600">${escapeHtml(m.performedBy?.fullName || '-')}</td>
                     <td class="text-right whitespace-nowrap space-x-1">
-                      <button type="button" data-approve-stock="${m._id}" data-decision="APPROVED" class="btn-emerald btn-sm">อนุมัติ</button>
-                      <button type="button" data-approve-stock="${m._id}" data-decision="REJECTED" class="btn-rose btn-sm">ไม่อนุมัติ</button>
+                      <button type="button" data-approve-stock="${m._id}" data-decision="APPROVED" class="btn-primary btn-sm">อนุมัติ</button>
+                      <button type="button" data-approve-stock="${m._id}" data-decision="REJECTED" class="btn-outline-danger btn-sm">ไม่อนุมัติ</button>
                     </td>
                   </tr>
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="8" class="text-center py-6 text-slate-400">ไม่มีคำขอปรับยอดสต็อกรออนุมัติ</td></tr>`
+                    : `<tr><td colspan="8" class="p-0">${renderEmptyState({ icon: 'check-circle-2', title: 'ไม่มีคำขอปรับยอดสต็อกรออนุมัติ', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -220,14 +225,14 @@ export async function renderApprovals(container) {
                     <td class="text-xs text-rose-700">${escapeHtml(doc.voidRequest?.reason)}</td>
                     <td class="text-xs text-slate-600">${escapeHtml(doc.voidRequest?.requestedBy?.fullName || '-')} (${fmtDate(doc.voidRequest?.requestedAt)})</td>
                     <td class="text-right whitespace-nowrap space-x-1">
-                      <button type="button" data-approve-void="${doc._id}" data-decision="APPROVED" class="btn-rose btn-sm">อนุมัติ VOID</button>
+                      <button type="button" data-approve-void="${doc._id}" data-decision="APPROVED" class="btn-outline-danger btn-sm">อนุมัติ VOID</button>
                       <button type="button" data-approve-void="${doc._id}" data-decision="REJECTED" class="btn-secondary btn-sm">ปฏิเสธ</button>
                     </td>
                   </tr>
                 `
                         )
                         .join('')
-                    : `<tr><td colspan="7" class="text-center py-6 text-slate-400">ไม่มีคำขอยกเลิกเอกสารการเงินค้างพิจารณา</td></tr>`
+                    : `<tr><td colspan="7" class="p-0">${renderEmptyState({ icon: 'check-circle-2', title: 'ไม่มีคำขอยกเลิกเอกสารการเงินค้างพิจารณา', compact: true })}</td></tr>`
                 }
               </tbody>
             </table>
@@ -242,31 +247,66 @@ export async function renderApprovals(container) {
 
     container.querySelectorAll('[data-decide-purchase]').forEach((btn) => {
       btn.onclick = () => {
-        const { decidePurchase, docno, price, type } = btn.dataset;
+        const { decidePurchase, docno, price, recon, sell, type } = btn.dataset;
+        const reconNum = Number(recon || 0);
+        const sellNum = Number(sell || 0);
         openModal({
           title: `พิจารณาอนุมัติเอกสาร ${docno}`,
-          size: 'sm',
+          size: type === 'USED_APPRAISAL' ? 'md' : 'sm',
           bodyHtml: `
             <form id="decide-apr-form" class="space-y-4">
               ${
                 type === 'USED_APPRAISAL'
-                  ? `<div>
+                  ? `<div class="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                      <div class="space-y-1">
+                        <div class="text-slate-400">ฝั่งต้นทุนคาดการณ์</div>
+                        <div>งบซ่อมประเมิน: <strong class="tabular-nums text-slate-800">฿${fmtMoney(reconNum)}</strong></div>
+                        <div>รวมต้นทุน: <strong id="apr-est-cost" class="tabular-nums text-slate-900">฿${fmtMoney(Number(price) + reconNum)}</strong></div>
+                      </div>
+                      <div class="space-y-1 border-l border-slate-200 pl-3">
+                        <div class="text-slate-400">ฝั่งราคาขายคาดการณ์</div>
+                        <div>ราคาตั้งขาย: <strong class="tabular-nums text-slate-800">${sellNum > 0 ? `฿${fmtMoney(sellNum)}` : 'ยังไม่ระบุ'}</strong></div>
+                        <div>กำไรเบื้องต้น: <strong id="apr-est-margin" class="tabular-nums text-emerald-700">-</strong></div>
+                      </div>
+                    </div>
+                    <div>
                       <label class="form-label">ราคาอนุมัติรับซื้อจริง (บาท)</label>
-                      <input type="number" name="approvedPrice" value="${price}" min="0" step="100" required class="input-field tabular-nums" />
+                      <input type="number" id="apr-approved-price" name="approvedPrice" value="${price}" min="0" step="100" required class="input-field tabular-nums" />
                      </div>`
-                  : `<div class="text-sm text-slate-600">ยอดสั่งซื้อรวม: <strong class="text-slate-900 tabular-nums">฿${fmtMoney(price)}</strong></div>`
+                  : `<div class="p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-600">ยอดสั่งซื้อรวม: <strong class="text-slate-900 tabular-nums">฿${fmtMoney(price)}</strong></div>`
               }
               <div>
                 <label class="form-label">หมายเหตุการอนุมัติ / เหตุผล</label>
                 <textarea name="note" rows="3" class="input-field" placeholder="ระบุหมายเหตุ (ถ้ามี)"></textarea>
               </div>
               <div class="flex gap-2 pt-2">
-                <button type="button" data-act="APPROVED" class="btn-emerald flex-1">อนุมัติ</button>
-                <button type="button" data-act="REJECTED" class="btn-rose flex-1">ไม่อนุมัติ</button>
+                <button type="button" data-act="APPROVED" class="btn-primary flex-1">อนุมัติ</button>
+                <button type="button" data-act="REJECTED" class="btn-outline-danger flex-1">ไม่อนุมัติ</button>
               </div>
             </form>
           `,
           onMount(overlay, close) {
+            const priceInp = overlay.querySelector('#apr-approved-price');
+            const updateMargin = () => {
+              if (!priceInp) return;
+              const pVal = Number(priceInp.value || 0);
+              const totalC = pVal + reconNum;
+              const costEl = overlay.querySelector('#apr-est-cost');
+              const marginEl = overlay.querySelector('#apr-est-margin');
+              if (costEl) costEl.textContent = `฿${fmtMoney(totalC)}`;
+              if (marginEl) {
+                if (sellNum > 0) {
+                  const m = sellNum - totalC;
+                  marginEl.textContent = `${m >= 0 ? '+' : ''}฿${fmtMoney(m)}`;
+                  marginEl.className = `tabular-nums font-bold ${m >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+                } else {
+                  marginEl.textContent = '-';
+                }
+              }
+            };
+            priceInp?.addEventListener('input', updateMargin);
+            updateMargin();
+
             overlay.querySelectorAll('[data-act]').forEach((actBtn) => {
               actBtn.onclick = async () => {
                 const fd = new FormData(overlay.querySelector('#decide-apr-form'));

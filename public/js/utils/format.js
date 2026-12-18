@@ -107,6 +107,15 @@ const TONE_CLASSES = {
   slate: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
+const TONE_DOTS = {
+  emerald: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  sky: 'bg-sky-500',
+  violet: 'bg-violet-500',
+  rose: 'bg-rose-500',
+  slate: 'bg-slate-400',
+};
+
 export function statusLabel(status) {
   return STATUS_CONFIG[status]?.label || status || '-';
 }
@@ -114,7 +123,8 @@ export function statusLabel(status) {
 export function statusBadge(status, customLabel = null) {
   const cfg = STATUS_CONFIG[status] || { label: status || '-', tone: 'slate' };
   const cls = TONE_CLASSES[cfg.tone] || TONE_CLASSES.slate;
-  return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap ${cls}">${escapeHtml(
+  const dot = TONE_DOTS[cfg.tone] || TONE_DOTS.slate;
+  return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap ${cls}"><span class="w-1.5 h-1.5 rounded-full shrink-0 ${dot}"></span>${escapeHtml(
     customLabel || cfg.label
   )}</span>`;
 }

@@ -43,7 +43,15 @@ export function toast(message, type = 'success') {
   }, type === 'error' ? 6000 : 3500);
 }
 
-export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', size = 'lg', onMount = null }) {
+export function openModal({
+  title,
+  subtitle = '',
+  bodyHtml,
+  footerHtml = '',
+  size = 'lg',
+  dirtyGuard = true,
+  onMount = null,
+}) {
   const root = document.getElementById('modal-root');
   const maxWidth =
     {
@@ -60,11 +68,11 @@ export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', siz
   overlay.innerHTML = `
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full ${maxWidth} max-h-[92vh] flex flex-col overflow-hidden my-auto">
       <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-slate-50/70 shrink-0">
-        <div>
-          <h3 class="font-display text-base font-semibold text-slate-900">${escapeHtml(title)}</h3>
-          ${subtitle ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(subtitle)}</p>` : ''}
+        <div class="min-w-0">
+          <h3 class="font-display text-base font-semibold text-slate-900 truncate">${escapeHtml(title)}</h3>
+          ${subtitle ? `<p class="text-xs text-slate-500 mt-0.5 truncate">${escapeHtml(subtitle)}</p>` : ''}
         </div>
-        <button type="button" data-close-modal class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition">
+        <button type="button" data-close-modal aria-label="ปิดหน้าต่าง" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition shrink-0">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -77,8 +85,48 @@ export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', siz
     </div>
   `;
 
-  const close = () => overlay.remove();
-  overlay.querySelectorAll('[data-close-modal]').forEach((btn) => (btn.onclick = close));
+  let isDirty = false;
+  let guardPromptOpen = false;
+  const markDirty = (e) => {
+    if (!dirtyGuard || !e.isTrusted) return;
+    const el = e.target;
+    if (!el || !el.closest) return;
+    if (el.hasAttribute('data-ignore-dirty')) return;
+    if (el.closest('form, [data-track-dirty]')) {
+      isDirty = true;
+    }
+  };
+  overlay.addEventListener('input', markDirty);
+  overlay.addEventListener('change', markDirty);
+
+  // Programmatic close always closes cleanly (e.g., right after save).
+  const close = () => {
+    isDirty = false;
+    overlay.remove();
+  };
+
+  // Explicit user close via × / Cancel buttons checks dirty form state.
+  // Never close on outside backdrop click per standing UX requirement.
+  const requestClose = async () => {
+    if (!dirtyGuard || !isDirty || guardPromptOpen) {
+      close();
+      return;
+    }
+    guardPromptOpen = true;
+    try {
+      const ok = await confirmDialog({
+        title: 'ยังไม่ได้บันทึกข้อมูล',
+        message: 'คุณมีการแก้ไขข้อมูลค้างอยู่ในหน้าต่างนี้ ต้องการปิดโดยไม่บันทึกหรือไม่?',
+        confirmText: 'ปิดโดยไม่บันทึก',
+        tone: 'rose',
+      });
+      if (ok) close();
+    } finally {
+      guardPromptOpen = false;
+    }
+  };
+
+  overlay.querySelectorAll('[data-close-modal]').forEach((btn) => (btn.onclick = requestClose));
 
   root.appendChild(overlay);
   refreshIcons();
@@ -86,7 +134,7 @@ export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', siz
   if (typeof onMount === 'function') {
     onMount(overlay, close);
   }
-  return { overlay, close };
+  return { overlay, close, markClean: () => { isDirty = false; } };
 }
 
 export function confirmDialog({ title, message, confirmText = 'ยืนยัน', tone = 'primary' }) {
@@ -96,6 +144,7 @@ export function confirmDialog({ title, message, confirmText = 'ยืนยั�
     const { overlay, close } = openModal({
       title,
       size: 'sm',
+      dirtyGuard: false,
       bodyHtml: `<p class="text-sm text-slate-700 whitespace-pre-line leading-relaxed">${escapeHtml(
         message
       )}</p>`,
@@ -166,11 +215,104 @@ export function renderPagination({ page, limit, total, onPage }) {
   `;
 }
 
+export function openLightbox(photos = [], startIndex = 0) {
+  if (!Array.isArray(photos) || !photos.length) return;
+  let idx = Math.max(0, Math.min(startIndex, photos.length - 1));
+  const root = document.getElementById('lightbox-root') || document.body;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'fixed inset-0 z-[80] bg-slate-950/90 flex flex-col';
+
+  const render = () => {
+    const item = photos[idx];
+    const url = `/api/files/${encodeURIComponent(item.fileId)}`;
+    overlay.innerHTML = `
+      <div class="flex items-center justify-between px-5 py-3 text-white border-b border-white/10 shrink-0">
+        <div class="min-w-0">
+          <div class="text-sm font-semibold truncate">${escapeHtml(item.caption || 'ไฟล์แนบ')}</div>
+          <div class="text-xs text-slate-300">${idx + 1} / ${photos.length}${item.group ? ` • ${escapeHtml(item.group)}` : ''}</div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a href="${url}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-medium text-white inline-flex items-center gap-1.5">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>เปิดแท็บใหม่
+          </a>
+          <button type="button" data-lb-close class="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white" aria-label="ปิด">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+      <div class="flex-1 flex items-center justify-center relative p-6 overflow-hidden">
+        ${photos.length > 1 ? `
+          <button type="button" data-lb-prev class="absolute left-4 p-2.5 rounded-full bg-white/15 hover:bg-white/30 text-white">
+            <i data-lucide="chevron-left" class="w-6 h-6"></i>
+          </button>` : ''}
+        <img data-lb-img src="${url}" alt="${escapeHtml(item.caption || 'photo')}"
+          class="max-h-full max-w-full object-contain rounded-lg shadow-2xl" />
+        ${photos.length > 1 ? `
+          <button type="button" data-lb-next class="absolute right-4 p-2.5 rounded-full bg-white/15 hover:bg-white/30 text-white">
+            <i data-lucide="chevron-right" class="w-6 h-6"></i>
+          </button>` : ''}
+      </div>
+    `;
+    const lbImg = overlay.querySelector('[data-lb-img]');
+    if (lbImg) {
+      lbImg.addEventListener('error', () => {
+        const fb = document.createElement('div');
+        fb.className = 'text-center text-slate-200 space-y-2';
+        fb.innerHTML = `<div class="text-sm">ไฟล์นี้ไม่ใช่รูปภาพหรือไม่สามารถแสดงตัวอย่างได้</div><a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="btn-primary btn-sm">เปิดไฟล์ในแท็บใหม่</a>`;
+        lbImg.replaceWith(fb);
+      });
+    }
+    overlay.querySelector('[data-lb-close]')?.addEventListener('click', cleanup);
+    overlay.querySelector('[data-lb-prev]')?.addEventListener('click', () => {
+      idx = (idx - 1 + photos.length) % photos.length;
+      render();
+    });
+    overlay.querySelector('[data-lb-next]')?.addEventListener('click', () => {
+      idx = (idx + 1) % photos.length;
+      render();
+    });
+    refreshIcons();
+  };
+
+  const onKey = (e) => {
+    if (e.key === 'Escape') cleanup();
+    else if (e.key === 'ArrowLeft' && photos.length > 1) {
+      idx = (idx - 1 + photos.length) % photos.length;
+      render();
+    } else if (e.key === 'ArrowRight' && photos.length > 1) {
+      idx = (idx + 1) % photos.length;
+      render();
+    }
+  };
+  const cleanup = () => {
+    window.removeEventListener('keydown', onKey);
+    overlay.remove();
+  };
+  window.addEventListener('keydown', onKey);
+  root.appendChild(overlay);
+  render();
+}
+
 export function loadingState(text = 'กำลังโหลดข้อมูล...') {
   return `
-    <div class="flex flex-col items-center justify-center py-16 text-slate-500">
-      <div class="w-8 h-8 border-2 border-slate-200 border-t-[#1D4ED8] rounded-full animate-spin mb-3"></div>
-      <div class="text-sm">${escapeHtml(text)}</div>
+    <div class="space-y-4 py-2" aria-busy="true" aria-label="${escapeHtml(text)}">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="card p-4 space-y-2.5"><div class="skeleton h-3 w-24"></div><div class="skeleton h-7 w-16"></div></div>
+        <div class="card p-4 space-y-2.5"><div class="skeleton h-3 w-28"></div><div class="skeleton h-7 w-20"></div></div>
+        <div class="card p-4 space-y-2.5"><div class="skeleton h-3 w-20"></div><div class="skeleton h-7 w-14"></div></div>
+        <div class="card p-4 space-y-2.5"><div class="skeleton h-3 w-24"></div><div class="skeleton h-7 w-16"></div></div>
+      </div>
+      <div class="card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="skeleton h-4 w-44"></div>
+          <div class="text-xs text-slate-400">${escapeHtml(text)}</div>
+        </div>
+        <div class="skeleton h-10 w-full"></div>
+        <div class="skeleton h-10 w-full"></div>
+        <div class="skeleton h-10 w-5/6"></div>
+        <div class="skeleton h-10 w-4/5"></div>
+      </div>
     </div>
   `;
 }

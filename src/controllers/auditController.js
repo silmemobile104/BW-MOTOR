@@ -5,9 +5,10 @@ async function listAuditLogs(req, res, next) {
     const { entity, action, search, page = 1, limit = 50 } = req.query;
     const filter = {};
     if (entity) filter.entity = entity;
-    if (action) filter.action = new RegExp(String(action).trim(), 'i');
+    const esc = (s) => String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (action) filter.action = new RegExp(esc(action), 'i');
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(esc(search), 'i');
       filter.$or = [
         { docNo: rx },
         { action: rx },

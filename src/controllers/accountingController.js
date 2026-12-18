@@ -3,11 +3,20 @@ const SalesDeal = require('../models/SalesDeal');
 const Customer = require('../models/Customer');
 const Vehicle = require('../models/Vehicle');
 const ServiceJob = require('../models/ServiceJob');
+const PurchaseAppraisal = require('../models/PurchaseAppraisal');
+const Delivery = require('../models/Delivery');
 const { ACCOUNTING_DOC_TYPES, DOC_PREFIXES } = require('../config/constants');
 const { generateDocNo } = require('../utils/counter');
 const { calculateVAT, round2 } = require('../utils/finance');
 const { isCostRestricted, sanitizeForRole } = require('../utils/sanitize');
 const { logAudit } = require('../utils/audit');
+const {
+  isLedgerActive,
+  postManualAccountingDoc,
+  postDealInvoiceVatReclass,
+  postAccountingSettlement,
+  voidEntriesByKeys,
+} = require('../services/ledgerService');
 const { createError } = require('../middlewares/errorHandler');
 
 const TH_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -82,6 +91,12 @@ function getThailandMonthRange(monthStr) {
  * Guard before VOID: prevent voiding an AP_SUPPLIER while active linked Payment Vouchers exist
  */
 async function ensureCanVoidDoc(doc) {
+  if (doc.docType === 'AR_FINANCE' && doc.refType === 'Delivery') {
+    throw createError(
+      400,
+      'ไม่สามารถยกเลิก (VOID) ลูกหนี้ไฟแนนซ์ที่สร้างอัตโนมัติจากใบส่งมอบรถได้โดยตรง กรุณาใช้ใบสำคัญปรับปรุงรายวัน (JV) เพื่อรักษาความสมดุลบัญชี 1202'
+    );
+  }
   if (doc.docType === 'AP_SUPPLIER') {
     const activePvs = await AccountingDoc.find({
       docType: 'PAYMENT_VOUCHER',
@@ -107,6 +122,18 @@ async function ensureCanVoidDoc(doc) {
  */
 async function applyVoidSideEffects(doc, user) {
   const effects = { reversedApDocNo: null, reopenedJobNo: null };
+  const keysToVoid = [
+    `AP_RECEIVE:${doc._id}`,
+    `POS_SALE:${doc._id}`,
+    `JOB_BILL:${doc._id}`,
+    `MANUAL_DOC:${doc._id}`,
+    `DEAL_VAT_RECLASS:${doc._id}`,
+  ];
+  for (const p of doc.payments || []) {
+    if (p && !p.isVoided && p._id) {
+      keysToVoid.push(`SETTLE:${doc._id}:${p._id}`);
+    }
+  }
 
   // 1. If a Payment Voucher linked to an AP_SUPPLIER is voided, mark its settlement log voided and restore AP balance
   if (doc.docType === 'PAYMENT_VOUCHER' && doc.refType === 'AccountingDoc' && doc.refId) {
@@ -153,6 +180,9 @@ async function applyVoidSideEffects(doc, user) {
             : 'PARTIAL';
         await apDoc.save();
         effects.reversedApDocNo = apDoc.docNo;
+        if (targetPayment._id) {
+          keysToVoid.push(`SETTLE:${apDoc._id}:${targetPayment._id}`);
+        }
 
         await logAudit({
           user,
@@ -191,6 +221,13 @@ async function applyVoidSideEffects(doc, user) {
         note: `เปิดใบงานกลับเพื่อออกบิลใหม่ได้ หลัง VOID เอกสาร ${doc.docNo}`,
       });
     }
+  }
+
+  if (isLedgerActive()) {
+    await voidEntriesByKeys(keysToVoid, {
+      reason: `VOID เอกสาร ${doc.docNo}${doc.voidReason ? `: ${doc.voidReason}` : ''}`,
+      user,
+    });
   }
 
   return effects;
@@ -251,7 +288,7 @@ async function listDocs(req, res, next) {
       limit = 25,
     } = req.query;
 
-    const isSales = req.user.role === 'SALES';
+    const isSales = isCostRestricted(req.user.role);
     const filter = {};
     const todayStartTh = parseThailandDateStart(getThailandDateStr());
 
@@ -441,12 +478,16 @@ async function getDoc(req, res, next) {
       .populate('payments.recordedBy', 'fullName')
       .lean();
     if (!doc) throw createError(404, 'ไม่พบเอกสารทางการเงิน');
-    if (req.user.role === 'SALES' && doc.docType !== 'TAX_INV_RECEIPT') {
-      throw createError(403, 'ฝ่ายขายสามารถดูและพิมพ์ได้เฉพาะใบกำกับภาษี/ใบเสร็จรับเงินเท่านั้น');
+    const isRestricted = isCostRestricted(req.user.role);
+    if (isRestricted && doc.docType !== 'TAX_INV_RECEIPT') {
+      throw createError(403, 'ตำแหน่งของท่านสามารถดูและพิมพ์ได้เฉพาะใบกำกับภาษี/ใบเสร็จรับเงินเท่านั้น');
+    }
+    if (req.user.role === 'MECHANIC' && doc.refType !== 'ServiceJob') {
+      throw createError(403, 'ฝ่ายช่างสามารถดูได้เฉพาะใบเสร็จรับเงินของใบงานศูนย์บริการเท่านั้น');
     }
 
     let linkedDocs = [];
-    if (req.user.role !== 'SALES') {
+    if (!isRestricted) {
       const [children, parent] = await Promise.all([
         AccountingDoc.find({ refType: 'AccountingDoc', refId: doc._id })
           .select('docNo docType status grandTotal paidAmount issueDate')
@@ -590,6 +631,15 @@ async function createDoc(req, res, next) {
       },
     });
 
+    if (!req.body.skipLedger) {
+      await postManualAccountingDoc({
+        doc,
+        expenseAccountCode: req.body.expenseAccountCode || '5306',
+        revenueAccountCode: req.body.revenueAccountCode || '4302',
+        user: req.user,
+      });
+    }
+
     res.status(201).json({
       success: true,
       message: `ออกเอกสารบัญชีเลขที่ ${doc.docNo} เรียบร้อยแล้ว`,
@@ -727,6 +777,13 @@ async function issueInvoiceFromDeal(req, res, next) {
       after: { salesDealNo: deal.docNo, vatMode: effectiveVatMode, grandTotal: doc.grandTotal },
     });
 
+    await postDealInvoiceVatReclass({
+      deal,
+      accDoc: doc,
+      vehicleCondition: v.condition || 'NEW',
+      user: req.user,
+    });
+
     res.status(201).json({
       success: true,
       message: `ออกใบกำกับภาษี/ใบเสร็จเลขที่ ${docNo} เรียบร้อยแล้ว`,
@@ -848,6 +905,30 @@ async function recordSettlement(req, res, next) {
       after: { payAmt, paidAmount: doc.paidAmount, status: doc.status, pvDocNo: createdPv?.docNo },
     });
 
+    if (isLedgerActive()) {
+      let isPartsPurchase = false;
+      let linkedSalesDealId = doc.refType === 'SalesDeal' ? doc.refId : null;
+      if (doc.docType === 'AP_SUPPLIER' && doc.refType === 'PurchaseAppraisal' && doc.refId) {
+        const pa = await PurchaseAppraisal.findById(doc.refId).select('docType').lean();
+        isPartsPurchase = pa?.docType === 'PARTS_PO';
+      } else if (doc.docType === 'AR_FINANCE' && doc.refType === 'Delivery' && doc.refId) {
+        const del = await Delivery.findById(doc.refId).select('salesDealId').lean();
+        linkedSalesDealId = del?.salesDealId || null;
+      }
+      const pushedPay = doc.payments[doc.payments.length - 1];
+      if (pushedPay) {
+        await postAccountingSettlement({
+          doc,
+          payment: pushedPay,
+          isPartsPurchase,
+          salesDealId: linkedSalesDealId,
+          commissionAmount: req.body.commissionAmount || 0,
+          whtAmount: req.body.whtAmount || 0,
+          user: req.user,
+        });
+      }
+    }
+
     const isOut = ['PAYMENT_VOUCHER', 'AP_SUPPLIER', 'CREDIT_NOTE'].includes(doc.docType);
     res.json({
       success: true,
@@ -947,7 +1028,7 @@ async function voidDoc(req, res, next) {
   }
 }
 
-async function blockDeleteDoc(req, res) {
+function blockDeleteDoc(req, res) {
   return res.status(405).json({
     success: false,
     message:
@@ -1393,8 +1474,8 @@ async function getVatReport(req, res, next) {
  */
 async function getUnitProfitReport(req, res, next) {
   try {
-    if (isCostRestricted(req.user.role)) {
-      throw createError(403, 'ไม่มีสิทธิ์เข้าถึงรายงานต้นทุนและกำไรสุทธิรายคัน');
+    if (!['MANAGEMENT', 'ACCOUNTING'].includes(req.user.role)) {
+      throw createError(403, 'ไม่มีสิทธิ์เข้าถึงรายงานต้นทุนและกำไรสุทธิรายคัน (เฉพาะฝ่ายบริหารและฝ่ายบัญชี)');
     }
 
     const { search, condition, saleType, dateFrom, dateTo, page = 1, limit = 50 } = req.query;

@@ -9,6 +9,7 @@ const AccountingDoc = require('../models/AccountingDoc');
 const { generateDocNo } = require('../utils/counter');
 const { sanitizeForRole } = require('../utils/sanitize');
 const { logAudit } = require('../utils/audit');
+const { postDelivery } = require('../services/ledgerService');
 const { createError } = require('../middlewares/errorHandler');
 
 /**
@@ -47,6 +48,10 @@ async function evaluateDeliveryLocks(salesDealId) {
     reasons.push(
       `[เงื่อนไขส่วนลด] มีส่วนลดพิเศษ ${Number(deal.discountAmount).toLocaleString()} บาท แต่ยังไม่ได้รับอนุมัติจากฝ่ายบริหาร`
     );
+  }
+
+  if (!deal.vehicleId) {
+    throw createError(404, 'ไม่พบข้อมูลรถที่เชื่อมโยงกับใบขายนี้');
   }
 
   // Lock 2: QC Check on Doc 2 (Base PDI/Recon + Bundled Accessory Install if applicable)
@@ -144,7 +149,8 @@ async function listDeliveries(req, res, next) {
     const { search, page = 1, limit = 30 } = req.query;
     const filter = {};
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       filter.$or = [{ docNo: rx }, { receiverName: rx }, { receiverIdCard: rx }];
     }
 
@@ -233,6 +239,9 @@ async function createDelivery(req, res, next) {
 
     const deal = lockResult.deal;
     const vehicle = await Vehicle.findById(deal.vehicleId._id);
+    if (!vehicle) {
+      throw createError(404, 'ไม่พบข้อมูลรถที่เชื่อมโยงกับใบขายนี้');
+    }
 
     const existing = await Delivery.findOne({ salesDealId: deal._id });
     if (existing) {
@@ -274,11 +283,13 @@ async function createDelivery(req, res, next) {
 
     // HARD LOCK #4 Step 2: Permanently deduct bundled accessories stock if not yet deducted
     // Subtract any qty already issued via linked ACCESSORY_INSTALL VehiclePrep to prevent double deduction
+    let deductedBundleCost = 0;
     if (!deal.accessoriesStockDeducted && (deal.bundledAccessories || []).length > 0) {
       const issuedOnPrepByProd = new Map();
       const linkedPreps = await VehiclePrep.find({
-        salesDealId: deal._id,
+        vehicleId: vehicle._id,
         prepType: 'ACCESSORY_INSTALL',
+        $or: [{ salesDealId: deal._id }, { salesDealId: null }, { salesDealId: { $exists: false } }],
       })
         .select('issuedParts')
         .lean();
@@ -300,16 +311,21 @@ async function createDelivery(req, res, next) {
 
         const prod = await Product.findById(acc.productId);
         if (prod) {
-          prod.sellableQty = Math.max(0, Number(prod.sellableQty || 0) - needToDeduct);
+          const available = Math.max(0, Number(prod.sellableQty || 0));
+          const actualDeduct = Math.min(available, needToDeduct);
+          if (actualDeduct <= 0) continue;
+          prod.sellableQty = available - actualDeduct;
           await prod.save();
+          const unitCost = Number(prod.avgCost > 0 ? prod.avgCost : acc.unitCost || 0);
+          deductedBundleCost = Math.round((deductedBundleCost + actualDeduct * unitCost) * 100) / 100;
 
           await StockMovement.create({
             docNo,
             productId: prod._id,
             type: 'SALES_BUNDLE_OUT',
             bucket: 'SELLABLE',
-            qtyChange: -needToDeduct,
-            unitCost: Number(acc.unitCost || prod.avgCost || 0),
+            qtyChange: -actualDeduct,
+            unitCost,
             refDocType: 'Delivery',
             refDocId: delivery._id,
             refDocNo: docNo,
@@ -328,7 +344,7 @@ async function createDelivery(req, res, next) {
     // HARD LOCK #4 Step 3: Auto-create AR_FINANCE for finance deals
     let createdArDoc = null;
     if (deal.saleType === 'FINANCE' && Number(deal.financeInfo?.financeAmount || 0) > 0) {
-      const fc = deal.financeInfo.financeCompanyId?._id
+      const fc = deal.financeInfo.financeCompanyId?.name
         ? deal.financeInfo.financeCompanyId
         : await FinanceCompany.findById(deal.financeInfo.financeCompanyId).lean();
       const financeAmt = Number(deal.financeInfo.financeAmount);
@@ -376,6 +392,14 @@ async function createDelivery(req, res, next) {
         vehicleStatus: 'DELIVERED',
         arFinanceDocNo: createdArDoc?.docNo || null,
       },
+    });
+
+    await postDelivery({
+      delivery,
+      deal,
+      vehicle,
+      deductedBundleCost,
+      user: req.user,
     });
 
     res.status(201).json({

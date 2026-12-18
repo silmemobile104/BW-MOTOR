@@ -11,6 +11,7 @@ const { generateDocNo } = require('../utils/counter');
 const { sanitizeForRole, isCostRestricted } = require('../utils/sanitize');
 const { calculateVAT, round2 } = require('../utils/finance');
 const { logAudit } = require('../utils/audit');
+const { postPurchaseReceive, allocateProportionally } = require('../services/ledgerService');
 const { createError } = require('../middlewares/errorHandler');
 
 function deepStripPurchaseTotals(obj) {
@@ -57,7 +58,8 @@ async function listPurchases(req, res, next) {
     if (approvalStatus) filter.approvalStatus = approvalStatus;
     if (receivedStatus) filter.receivedStatus = receivedStatus;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
       filter.$or = [
         { docNo: rx },
         { 'vehicleInfo.vin': rx },
@@ -487,12 +489,31 @@ async function receivePurchase(req, res, next) {
         seenVins.add(vStr);
       }
 
+      // Pre-validate PO item capacities & compute exact ex-VAT unit cost per bike (matches AP subtotal -> 1301)
+      const countByItem = new Map();
+      const resolvedUnits = [];
+      let grossBikeSum = 0;
       for (const unit of receivedUnits) {
         const poItem = doc.items.id(unit.itemId);
         if (!poItem) throw createError(400, 'ไม่พบรายการรถใน PO');
-        if (poItem.receivedQty >= poItem.qty) {
-          throw createError(400, `รายการ ${poItem.name} รับเข้าครบจำนวนแล้ว`);
+        const nextCount = (countByItem.get(String(poItem._id)) || 0) + 1;
+        if (poItem.receivedQty + nextCount > poItem.qty) {
+          throw createError(400, `รายการ ${poItem.name} รับเข้าเกินจำนวนสั่งซื้อ`);
         }
+        countByItem.set(String(poItem._id), nextCount);
+        const grossCost = round2(Number(poItem.unitCost || 0));
+        grossBikeSum = round2(grossBikeSum + grossCost);
+        resolvedUnits.push({ unit, poItem, grossCost });
+      }
+      const bikeVat = calculateVAT({ amount: grossBikeSum, vatMode: 'INCLUSIVE' });
+      const exVatBikeCosts = allocateProportionally(
+        bikeVat.subtotal,
+        resolvedUnits.map((u) => u.grossCost)
+      );
+
+      for (let i = 0; i < resolvedUnits.length; i += 1) {
+        const { unit, poItem, grossCost } = resolvedUnits[i];
+        const exVatCost = exVatBikeCosts[i];
 
         const bm = poItem.bikeModelId ? await BikeModel.findById(poItem.bikeModelId).lean() : null;
         const vehicle = await Vehicle.create({
@@ -514,7 +535,7 @@ async function receivePurchase(req, res, next) {
           sourceAppraisalId: doc._id,
           receivedAt: new Date(),
           costSummary: {
-            purchaseCost: Number(poItem.unitCost || 0),
+            purchaseCost: exVatCost,
           },
           sellingPrice: Number(unit.sellingPrice || bm?.standardPrice || 0),
         });
@@ -537,12 +558,12 @@ async function receivePurchase(req, res, next) {
         createdVehicles.push(vehicle);
         createdPreps.push(prepDoc);
 
-        apTotal += Number(poItem.unitCost || 0);
+        apTotal = round2(apTotal + grossCost);
         apItems.push({
           description: `รถใหม่ ${vehicle.brand} ${vehicle.modelSnapshot.modelName} (${vehicle.color}) VIN: ${vehicle.vin}`,
           qty: 1,
-          unitPrice: Number(poItem.unitCost || 0),
-          amount: Number(poItem.unitCost || 0),
+          unitPrice: grossCost,
+          amount: grossCost,
         });
       }
 
@@ -559,31 +580,54 @@ async function receivePurchase(req, res, next) {
         throw createError(400, 'กรุณาระบุจำนวนรับเข้าอย่างน้อย 1 ชิ้น');
       }
 
+      // Pre-validate items, cache Product docs (prevents duplicate-SKU lost updates), and allocate ex-VAT cost (matches 1302)
+      const productCache = new Map();
+      const qtyByItem = new Map();
+      const resolvedParts = [];
+      let grossPartsSum = 0;
       for (const r of receivedItems) {
         const poItem = doc.items.id(r.itemId);
         if (!poItem) throw createError(400, 'ไม่พบรายการสินค้าใน PO');
         const receiveQty = Number(r.qty || 0);
         if (receiveQty <= 0) continue;
-        if (poItem.receivedQty + receiveQty > poItem.qty) {
+        const nextQty = (qtyByItem.get(String(poItem._id)) || 0) + receiveQty;
+        if (poItem.receivedQty + nextQty > poItem.qty) {
           throw createError(
             400,
             `จำนวนรับเข้าของ ${poItem.name} เกินยอดสั่งซื้อ (ค้างรับ ${poItem.qty - poItem.receivedQty})`
           );
         }
+        qtyByItem.set(String(poItem._id), nextQty);
+        const pid = String(poItem.productId);
+        let product = productCache.get(pid);
+        if (!product) {
+          product = await Product.findById(poItem.productId);
+          if (!product) throw createError(404, `ไม่พบสินค้า ${poItem.name} ในคลัง`);
+          productCache.set(pid, product);
+        }
+        const grossLineAmt = round2(receiveQty * Number(poItem.unitCost || 0));
+        grossPartsSum = round2(grossPartsSum + grossLineAmt);
+        resolvedParts.push({ poItem, product, receiveQty, grossLineAmt });
+      }
 
-        const product = await Product.findById(poItem.productId);
-        if (!product) throw createError(404, `ไม่พบสินค้า ${poItem.name} ในคลัง`);
+      const partsVat = calculateVAT({ amount: grossPartsSum, vatMode: 'INCLUSIVE' });
+      const exVatPartAmts = allocateProportionally(
+        partsVat.subtotal,
+        resolvedParts.map((p) => p.grossLineAmt)
+      );
 
-        // Weighted average cost update
+      for (let i = 0; i < resolvedParts.length; i += 1) {
+        const { poItem, product, receiveQty, grossLineAmt } = resolvedParts[i];
+        const exVatLineAmt = exVatPartAmts[i];
+        const exVatUnitCost = receiveQty > 0 ? round2(exVatLineAmt / receiveQty) : 0;
+
+        // Weighted average cost update (ex-VAT so sellableQty * avgCost matches GL 1302)
         const oldQty = Number(product.sellableQty || 0);
         const oldAvg = Number(product.avgCost || 0);
         const newTotalQty = oldQty + receiveQty;
         product.avgCost =
-          newTotalQty > 0
-            ? round2((oldQty * oldAvg + receiveQty * Number(poItem.unitCost || 0)) / newTotalQty)
-            : Number(poItem.unitCost || 0);
+          newTotalQty > 0 ? round2((oldQty * oldAvg + exVatLineAmt) / newTotalQty) : exVatUnitCost;
         product.sellableQty = newTotalQty;
-        await product.save();
 
         await StockMovement.create({
           docNo: doc.docNo,
@@ -591,7 +635,7 @@ async function receivePurchase(req, res, next) {
           type: 'PO_IN',
           bucket: 'SELLABLE',
           qtyChange: receiveQty,
-          unitCost: Number(poItem.unitCost || 0),
+          unitCost: exVatUnitCost,
           refDocType: 'PurchaseAppraisal',
           refDocId: doc._id,
           refDocNo: doc.docNo,
@@ -601,14 +645,17 @@ async function receivePurchase(req, res, next) {
         });
 
         poItem.receivedQty += receiveQty;
-        const lineAmt = round2(receiveQty * Number(poItem.unitCost || 0));
-        apTotal += lineAmt;
+        apTotal = round2(apTotal + grossLineAmt);
         apItems.push({
           description: `${product.sku} - ${product.name}`,
           qty: receiveQty,
           unitPrice: Number(poItem.unitCost || 0),
-          amount: lineAmt,
+          amount: grossLineAmt,
         });
+      }
+
+      for (const prod of productCache.values()) {
+        await prod.save();
       }
 
       const allDone = doc.items.every((i) => i.receivedQty >= i.qty);
@@ -617,11 +664,12 @@ async function receivePurchase(req, res, next) {
     }
 
     // Create AP_SUPPLIER payable document automatically for accounting
+    let createdApDoc = null;
     if (apTotal > 0 && !doc.isTradeIn) {
       const vatMode = doc.docType === 'USED_APPRAISAL' ? 'NO_VAT' : 'INCLUSIVE';
       const vat = calculateVAT({ amount: apTotal, vatMode });
       const partyName = doc.supplierId?.name || doc.sellerInfo?.name || 'ผู้ขาย/คู่ค้า';
-      await AccountingDoc.create({
+      createdApDoc = await AccountingDoc.create({
         docNo: await generateDocNo('APS'),
         docType: 'AP_SUPPLIER',
         refType: 'PurchaseAppraisal',
@@ -643,6 +691,14 @@ async function receivePurchase(req, res, next) {
         issuedBy: req.user._id,
       });
     }
+
+    await postPurchaseReceive({
+      purchase: doc,
+      apDoc: createdApDoc,
+      apTotal,
+      vehicles: createdVehicles,
+      user: req.user,
+    });
 
     await logAudit({
       user: req.user,

@@ -20,9 +20,11 @@ const jobCtrl = require('../controllers/serviceJobController');
 const serviceCatalogCtrl = require('../controllers/serviceCatalogController');
 const partReqCtrl = require('../controllers/partRequisitionController');
 const accCtrl = require('../controllers/accountingController');
+const ledgerCtrl = require('../controllers/ledgerController');
 const approvalCtrl = require('../controllers/approvalController');
 const auditCtrl = require('../controllers/auditController');
 const permCtrl = require('../controllers/permissionController');
+const workspaceCtrl = require('../controllers/workspaceController');
 
 const router = express.Router();
 const ALL_ROLES = Object.values(ROLES);
@@ -67,8 +69,10 @@ router.get('/files/status', fileCtrl.storageStatus);
 router.post('/files/upload', upload.array('files', 10), fileCtrl.uploadFiles);
 router.get('/files/:fileId', fileCtrl.getFile);
 
-// --- Dashboard ---
+// --- Dashboard & Workspace (My Tasks / Global Search) ---
 router.get('/dashboard', authorizeMenus('dashboard'), dashCtrl.getDashboard);
+router.get('/workspace/my-tasks', authorizeRoles(...ALL_ROLES), workspaceCtrl.getMyTasks);
+router.get('/workspace/global-search', authorizeRoles(...ALL_ROLES), workspaceCtrl.globalSearch);
 
 // --- Role-Menu Permissions Management (MANAGEMENT ONLY) ---
 router.get('/permissions', authorizeRoles(ROLES.MANAGEMENT), permCtrl.getPermissions);
@@ -137,6 +141,11 @@ router.get(
   '/vehicles',
   authorizeMenus('vehicles', 'sales', 'inspection', 'deliveries', 'purchasing', 'dashboard'),
   vehicleCtrl.listVehicles
+);
+router.get(
+  '/vehicles/:id/overview',
+  authorizeMenus('vehicles', 'sales', 'inspection', 'deliveries', 'purchasing', 'accounting'),
+  workspaceCtrl.getVehicleOverview
 );
 router.get(
   '/vehicles/:id',
@@ -277,6 +286,32 @@ router.post('/accounting/from-deal', authorizeMenus('accounting'), accCtrl.issue
 router.post('/accounting/:id/settlement', authorizeMenus('accounting'), accCtrl.recordSettlement);
 router.put('/accounting/:id/void', authorizeMenus('accounting'), accCtrl.voidDoc);
 router.delete('/accounting/:id', authorizeRoles(...ALL_ROLES), accCtrl.blockDeleteDoc);
+
+// --- Double-Entry Ledger, Chart of Accounts, Financial Statements & Executive Reports (MANAGEMENT & ACCOUNTING ONLY) ---
+const requireFinanceRole = authorizeRoles(ROLES.MANAGEMENT, ROLES.ACCOUNTING);
+const requireFinanceMenu = authorizeMenus('accounting', 'financial-reports');
+
+router.get('/ledger/accounts', requireFinanceRole, requireFinanceMenu, ledgerCtrl.listAccounts);
+router.post('/ledger/accounts/seed', authorizeRoles(ROLES.MANAGEMENT), ledgerCtrl.seedAccountsEndpoint);
+router.post('/ledger/accounts', requireFinanceRole, requireFinanceMenu, ledgerCtrl.createAccount);
+router.put('/ledger/accounts/:id', requireFinanceRole, requireFinanceMenu, ledgerCtrl.updateAccount);
+router.delete('/ledger/accounts/:id', requireFinanceRole, requireFinanceMenu, ledgerCtrl.deleteAccount);
+router.get('/ledger/accounts/:code/gl', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getAccountLedger);
+
+router.get('/ledger/entries', requireFinanceRole, requireFinanceMenu, ledgerCtrl.listEntries);
+router.get('/ledger/entries/:id', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getEntry);
+router.post('/ledger/entries', requireFinanceRole, requireFinanceMenu, ledgerCtrl.createManualEntry);
+router.put('/ledger/entries/:id/void', requireFinanceRole, requireFinanceMenu, ledgerCtrl.voidEntry);
+router.delete('/ledger/entries/:id', authorizeRoles(...ALL_ROLES), ledgerCtrl.blockDeleteEntry);
+
+router.post('/ledger/expenses', requireFinanceRole, requireFinanceMenu, ledgerCtrl.recordExpense);
+router.post('/ledger/finance-commission', requireFinanceRole, requireFinanceMenu, ledgerCtrl.recordFinanceCommission);
+router.post('/ledger/equity', requireFinanceRole, requireFinanceMenu, ledgerCtrl.recordEquity);
+
+router.get('/ledger/reports/pnl', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getProfitAndLoss);
+router.get('/ledger/reports/balance-sheet', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getBalanceSheet);
+router.get('/ledger/reports/trial-balance', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getTrialBalance);
+router.get('/ledger/reports/executive', requireFinanceRole, requireFinanceMenu, ledgerCtrl.getExecutiveReports);
 
 // --- Management Approval Center ---
 router.get('/approvals', authorizeMenus('approvals'), approvalCtrl.getPendingApprovals);

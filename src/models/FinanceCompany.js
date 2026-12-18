@@ -10,8 +10,13 @@ const rateTableSchema = new mongoose.Schema(
     },
     termMonths: {
       type: Number,
-      enum: [12, 24, 36, 48, 60],
-      required: true,
+      required: [true, 'กรุณาระบุจำนวนงวด (เดือน)'],
+      min: [1, 'จำนวนงวดต้องอย่างน้อย 1 เดือน'],
+      max: [120, 'จำนวนงวดต้องไม่เกิน 120 เดือน'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'จำนวนงวดต้องเป็นจำนวนเต็ม (เดือน)',
+      },
     },
     flatRateMonthly: {
       type: Number,

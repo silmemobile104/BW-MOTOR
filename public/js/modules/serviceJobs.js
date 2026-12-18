@@ -397,13 +397,13 @@ function renderJobStepper(job, pendingReqCount) {
   `;
 }
 
-export async function renderServiceJobs(container, { user, allowedMenus = [] }) {
+export async function renderServiceJobs(container, { user, allowedMenus = [], routeParams = {} }) {
   let state = {
     jobType: '',
     status: '',
     statusGroup: '',
     assignedMechanicId: '',
-    search: '',
+    search: routeParams.search || '',
     page: 1,
     limit: 30,
   };
@@ -463,6 +463,24 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
         </button>
       </div>
 
+      <!-- Status Stage Filter Pills -->
+      <div id="job-stage-pills" class="flex flex-wrap items-center gap-1.5">
+        ${[
+          { v: '', l: 'ทั้งหมด' },
+          { v: 'OPEN', l: 'รับรถใหม่' },
+          { v: 'IN_PROGRESS', l: 'กำลังซ่อม/แต่ง' },
+          { v: 'WAIT_PARTS', l: 'รออะไหล่' },
+          { v: 'WAIT_CLAIM_APPROVAL', l: 'รอผลเคลม' },
+          { v: 'QC_PASSED', l: 'ผ่าน QC / รอออกบิล' },
+          { v: 'COMPLETED', l: 'ปิดงานแล้ว' },
+        ]
+          .map(
+            (p) =>
+              `<button type="button" data-jstage="${p.v}" class="filter-pill ${state.status === p.v ? 'active' : ''}">${p.l}</button>`
+          )
+          .join('')}
+      </div>
+
       <!-- Instant Filter Bar (Zero Search Button) -->
       <div class="card p-3.5 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
@@ -513,6 +531,9 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
   const resultsBox = container.querySelector('#job-results');
 
   function syncActiveKpi() {
+    container.querySelectorAll('[data-jstage]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.jstage === state.status && !state.statusGroup);
+    });
     container.querySelectorAll('[data-jkpi]').forEach((btn) => {
       const active = btn.dataset.jkpi === activeKpi;
       btn.classList.toggle('ring-2', active);
@@ -638,6 +659,18 @@ export async function renderServiceJobs(container, { user, allowedMenus = [] }) 
     });
     refreshIcons();
   }
+
+  container.querySelectorAll('[data-jstage]').forEach((btn) => {
+    btn.onclick = () => {
+      state.status = btn.dataset.jstage;
+      state.statusGroup = '';
+      state.page = 1;
+      activeKpi = state.status === 'WAIT_PARTS' || state.status === 'QC_PASSED' ? state.status : 'ALL';
+      const sel = container.querySelector('#job-status');
+      if (sel) sel.value = state.status;
+      load();
+    };
+  });
 
   container.querySelectorAll('[data-jkpi]').forEach((btn) => {
     btn.onclick = () => {
